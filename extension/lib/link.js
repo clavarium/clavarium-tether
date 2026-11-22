@@ -100,6 +100,15 @@ export function createLink(opts) {
     return {
         start() { stopped = false; tries = 0; connect(); },
         stop() { stopped = true; stopHeartbeat(); if (reconnectTimer) { clearTmo(reconnectTimer); reconnectTimer = null; } try { ws?.close(); } catch { /* gone */ } setStatus('idle'); },
+        /* WOKEN BY AN ALARM (22-11, #384): Chrome ends an idle worker and its timers with it, so a server restarting for a
+           minute left no reconnection pending, until someone touched the extension. Open or opening: nothing; else now. */
+        wake() {
+            if (stopped) return;
+            const state = ws?.readyState;
+            if (state === 0 || state === 1) return;
+            if (reconnectTimer) { clearTmo(reconnectTimer); reconnectTimer = null; }
+            connect();
+        },
         /* Push the granted tab list (or any message) to the keeper now. */
         send(obj) { return sendRaw(obj); },
         status: () => status,

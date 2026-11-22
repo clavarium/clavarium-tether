@@ -462,3 +462,26 @@ test('pairings: a pasted line adds a pairing waiting for its key; screenshots go
     await assert.rejects(z);
     assert.equal(await one(async () => 'next'), 'next', 'a failed one does not block the queue');
 });
+
+test('link: woken by an alarm (22-11, #384): a lost link comes back at once; an open or opening one is left alone', () => {
+    const made = []; let cleared = 0;
+    const link = createLink({
+        url: 'ws://127.0.0.1:4190/browser',
+        WebSocketImpl: function () { const s = fakeSocket(); made.push(s); return s; },
+        getToken: () => 'tok',
+        setInt: () => 0, clearInt: () => {}, setTmo: () => 7, clearTmo: () => { cleared += 1; },
+    });
+    link.start();
+    link.wake();
+    assert.equal(made.length, 1, 'opening: left alone');
+    made[0].open();
+    link.wake();
+    assert.equal(made.length, 1, 'open: left alone');
+    made[0].close();
+    link.wake();
+    assert.equal(made.length, 2, 'lost: connected again at once');
+    assert.equal(cleared, 1, 'the timer that waited is taken back');
+    link.stop();
+    link.wake();
+    assert.equal(made.length, 2, 'stopped: stays stopped');
+});

@@ -22,7 +22,7 @@ export default defineConfig({
         name: 'Clavarium Tether',
         description: 'Give an AI agent, on a tether, access to the browser tabs you grant it.',
         default_locale: 'en', // the popup's words: public/_locales/{en,fr}, French when the browser is in French
-        permissions: ['tabs', 'scripting', 'storage', 'activeTab', ...(browser === 'firefox' ? [] : ['debugger'])],
+        permissions: ['tabs', 'scripting', 'storage', 'activeTab', 'alarms', ...(browser === 'firefox' ? [] : ['debugger'])],
         host_permissions: ['<all_urls>'],
         action: { default_popup: 'popup/index.html', default_title: 'Clavarium Tether' },
         browser_specific_settings: { gecko: { id: 'tether@example.com' } },

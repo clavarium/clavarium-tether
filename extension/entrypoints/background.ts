@@ -29,6 +29,7 @@ import { makeActs } from '../lib/act.js';
  * `tether serve --browser --port 8787`. The person may change this in the popup. */
 const DEFAULT_KEEPER = 'ws://127.0.0.1:8787/browser';
 const CONSOLE_MAX = 200;
+const WAKE_ALARM = 'tether-wake';
 
 export default defineBackground(() => {
     let P = createPairings([]);
@@ -344,6 +345,14 @@ export default defineBackground(() => {
             if (p) { await save(); await pushTabs(p); }
         }).catch(() => {});
     });
+
+    /* AN ALARM WAKES THE WORKER (22-11, #384): every 30 s, even after Chrome ended it, so that a link lost during a server's
+       restart comes back by itself. Its listener is set at once: it is what starts a worker that was ended. */
+    browser.alarms.onAlarm.addListener((alarm) => {
+        if (alarm.name !== WAKE_ALARM) return;
+        loaded.then(() => { for (const l of links.values()) l.wake(); }).catch(() => {});
+    });
+    void browser.alarms.create(WAKE_ALARM, { periodInMinutes: 0.5 });
 
     /* Load the stored pairings (moving a 0.1.63 one in), then open one link each. */
     const loaded = load();
