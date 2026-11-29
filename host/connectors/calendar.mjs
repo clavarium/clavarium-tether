@@ -287,6 +287,12 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             if (!expand) { out.push({ href: r.href, etag: r.value('getetag'), text: data }); continue; }
             for (const piece of data.split(/BEGIN:VEVENT/i).slice(1)) {
                 const ev = eventOf(`BEGIN:VEVENT${piece.split(/END:VEVENT/i)[0]}END:VEVENT`);
+                /* Inside the window only (29-11): a server that does not expand (Google, a series with dates changed on
+                   their own) sends the whole series -- its other dates are not this window's. A day-level check, in
+                   the calendar's local days; an all-day or open event is kept if it touches the window. */
+                const day = String(ev.start ?? '').slice(0, 10); const endDay = String(ev.end || ev.start || '').slice(0, 10);
+                /* A series' own first part (RRULE) stays: its repeats may fall in the window even if it starts before. */
+                if (!/^RRULE/im.test(piece) && /^\d{4}-\d{2}-\d{2}$/.test(day) && (endDay < String(from).slice(0, 10) || day > String(to).slice(0, 10))) continue;
                 if (ev.summary || ev.start) out.push({ href: r.href, ...ev, series: /RECURRENCE-ID/i.test(piece) || /^RRULE/im.test(data) });
             }
         }

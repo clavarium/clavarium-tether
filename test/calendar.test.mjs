@@ -47,7 +47,8 @@ const ctx = () => ({ secret: async (k) => (k === 'refresh' ? 'REFRESH' : undefin
 
 test('calendar.list (Google) over CalDAV: minted token as Bearer, briefs the events', async () => {
     const s = server();
-    const r = await calendar({ fetch: s.fetch }).run('calendar.list', G, {}, ctx());
+    /* Its window holds the event (a list keeps to its window, 29-11). */
+    const r = await calendar({ fetch: s.fetch }).run('calendar.list', G, { from: '2030-01-01', to: '2030-01-10' }, ctx());
     assert.ok(r.text.includes('Standup'), 'shows the event');
     assert.ok(r.text.includes('2030-01-02 10:00'), 'with its start, readable, in the person\'s time (09:00 UTC is 10:00 in Paris)');
     const rep = s.calls.find((c) => c.method === 'REPORT');
@@ -653,4 +654,16 @@ test('shared calendars (29-11): calendar.calendars lists the account\'s calendar
     assert.ok(m.calls.some((c) => c.url.includes('/me/calendars/BBB%3D/calendarView?')));
     await calendar({ fetch: mf }).run('calendar.read', M, { calendar: 'BBB=', id: 'm1' }, ctx());
     assert.ok(m.calls.some((c) => c.url.includes('/me/calendars/BBB%3D/events/m1')));
+});
+
+test('calendar.list (CalDAV) keeps the window: dates of a series sent whole are left out, its first part stays (29-11)', async () => {
+    const ics = (uid, lines) => `BEGIN:VEVENT\r\nUID:${uid}\r\n${lines}\r\nEND:VEVENT`;
+    const data = `BEGIN:VCALENDAR\r\n${ics('s1', 'SUMMARY:Weekly\r\nDTSTART:20260915T100000Z\r\nRRULE:FREQ=WEEKLY')}\r\n${ics('s1', 'SUMMARY:Moved once\r\nRECURRENCE-ID:20261117T100000Z\r\nDTSTART:20261117T100000Z')}\r\n${ics('s1', 'SUMMARY:This week\r\nRECURRENCE-ID:20261201T100000Z\r\nDTSTART:20261201T100000Z')}\r\nEND:VCALENDAR`;
+    const ms = `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:response><D:href>/caldav/v2/me%40example.com/events/s1.ics</D:href><D:propstat><D:prop><C:calendar-data>${data.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</C:calendar-data></D:prop></D:propstat></D:response></D:multistatus>`;
+    const s = server();
+    const f = async (url, o = {}) => (o.method === 'REPORT' ? xml(ms) : s.fetch(url, o));
+    const r = await calendar({ fetch: f }).run('calendar.list', G, { from: '2026-11-29', to: '2026-12-07' }, ctx());
+    assert.match(r.text, /This week/);
+    assert.match(r.text, /Weekly/, 'the series itself stays');
+    assert.doesNotMatch(r.text, /Moved once/, 'a date of another week: out');
 });
