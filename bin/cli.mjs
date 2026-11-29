@@ -52,8 +52,9 @@ export const HELP = `${NAME}: act on the targets you were given (machines, folde
   ${NAME} mail TARGET flag UID read|unread|flagged|unflagged [--mailbox NAME]
   ${NAME} mail TARGET delete UID                       delete a message (to Trash / Deleted Items)
   ${NAME} mail TARGET send --to "a@b,c@d" --subject "..." --body "..." [--cc "..."] [--attach FILE ...]   (--attach repeats, or --attach A,B)
-  ${NAME} calendar TARGET list [--from DATE] [--to DATE]   events in a window (default: from now on)
-  ${NAME} calendar TARGET read ID
+  ${NAME} calendar TARGET calendars                       the account's calendars: its main one and those shared with you, each with its id
+  ${NAME} calendar TARGET list [--from DATE] [--to DATE] [--calendar ID]   events in a window (default: from now on; the main calendar unless --calendar)
+  ${NAME} calendar TARGET read ID [--calendar ID]
   ${NAME} calendar TARGET freebusy "a@b,c@d" [--from DATE] [--to DATE]   when others are busy (where the calendar shares it)
   ${NAME} calendar TARGET create --title "..." --start ISO --end ISO [--where "..."] [--notes "..."] [--with "a@b,c@d"] [--category "Internal"]
   ${NAME} calendar TARGET update EVENT_ID [--title] [--start] [--end] [--where] [--notes] [--with] [--category NAME|none]
@@ -81,10 +82,41 @@ Exit: 0 done, 1 refused, 2 no folder, 3 nobody keeps the targets, 4 not answered
 The folder used is --dir FOLDER, else $${ENV_DIR}, else the nearest ${FOLDER} folder from here up.
 ${NAME} ${VERSION}`;
 
+/* THE HELP IN TWO STEPS (29-11, the operator: "too many commands at once"): `--help` names the kinds of
+   targets, each with what it does; `help KIND` (or `KIND --help`) gives that kind's commands. `help all`: the
+   whole list, as before. Built from HELP itself, so the two never disagree. */
+const TERMINAL = new Set(['run', 'open', 'read', 'type']);
+const KINDS = [
+    ['terminal', 'a machine: run a command, open a terminal, read its screen, type in it'],
+    ['files', 'an online folder: list, read, search, write, move, delete files'],
+    ['mail', 'a mailbox: list, read, search, move, flag, delete, send'],
+    ['calendar', 'a calendar: its calendars (shared ones too), events, invitations, categories'],
+    ['contacts', 'an address book: list, search, read, create, update, delete'],
+    ['browser', 'a browser tab a person granted: open, read, screenshot, click, type'],
+    ['mcp', 'an external MCP server: its tools, call one'],
+];
+const lines = HELP.split('\n');
+const commandLines = lines.filter((l) => l.startsWith(`  ${NAME} `));
+const kindOf = (l) => { const w = l.slice(NAME.length + 3).split(/\s+/)[0]; return TERMINAL.has(w) ? 'terminal' : w; };
+const tail = lines.slice(lines.findIndex((l) => l.startsWith('Add --why')));
+export function helpOf(topic) {
+    if (topic === 'all') return HELP;
+    const kind = topic === 'agenda' ? 'calendar' : topic === 'machine' ? 'terminal' : topic;
+    if (kind && KINDS.some(([k]) => k === kind)) return [`${NAME} ${kind}:`, '', ...commandLines.filter((l) => kindOf(l) === kind), '', ...tail].join('\n');
+    return [lines[0], '',
+        `  ${NAME}                     your targets, your level on each, its rules`,
+        `  ${NAME} pending             your requests still waiting for a person to approve`,
+        `  ${NAME} notices [--all]     what happened later to what you did`,
+        `  ${NAME} withdraw ID         take back a waiting request`,
+        '', 'By kind of target -- each one\'s commands: ' + `${NAME} help KIND`, '',
+        ...KINDS.map(([k, d]) => `  ${k.padEnd(10)} ${d}`),
+        '', `${NAME} help all: every command at once.`, ...tail].join('\n');
+}
+
 const FILE_VERBS = ['list', 'read', 'search', 'write', 'move', 'delete'];
 const BROWSER_VERBS = ['tabs', 'open', 'shot', 'html', 'console', 'eval', 'click', 'type', 'key', 'scroll', 'drag', 'upload'];
 const MAIL_VERBS = ['list', 'read', 'source', 'open', 'attachment', 'search', 'move', 'flag', 'delete', 'send', 'reply', 'forward'];
-const CAL_VERBS = ['list', 'read', 'freebusy', 'create', 'update', 'attach', 'detach', 'delete', 'respond', 'categories', 'category'];
+const CAL_VERBS = ['calendars', 'list', 'read', 'freebusy', 'create', 'update', 'attach', 'detach', 'delete', 'respond', 'categories', 'category'];
 const CONTACT_VERBS = ['list', 'search', 'read', 'create', 'update', 'delete', 'attach'];
 const baseName = (p) => String(p).split('/').pop();
 const readB64 = (p) => { try { return readFileSync(p).toString('base64'); } catch { return null; } };
@@ -211,6 +243,8 @@ export function read(argv) {
             const catArr = flags.category ? (flags.category.length === 1 && flags.category[0].toLowerCase() === 'none' ? [] : flags.category) : undefined;
             switch (what) {
                 case 'categories': return ['calendar.categories', { target }];
+                /* The account's calendars: its main one and those shared with it (29-11); --calendar ID reads one. */
+                case 'calendars': return ['calendar.calendars', { target }];
                 case 'category': {
                     const [action, ...nameParts] = p;
                     const name = nameParts.join(' ');
@@ -219,8 +253,8 @@ export function read(argv) {
                     if (action === 'delete') return name ? ['calendar.category-delete', { target, name, ...why }] : { refused: 'calendar TARGET category delete "Name"' };
                     return { refused: 'calendar TARGET category add|rename|delete ...' };
                 }
-                case 'list': return ['calendar.list', { target, ...(flags.from !== undefined ? { from: flags.from } : {}), ...(flags.to !== undefined ? { to: flags.to } : {}), ...(catArr && catArr.length ? { category: catArr[0] } : {}) }];
-                case 'read': return need(p[0], 'calendar TARGET read ID') ?? ['calendar.read', { target, id: p[0] }];
+                case 'list': return ['calendar.list', { target, ...(flags.from !== undefined ? { from: flags.from } : {}), ...(flags.to !== undefined ? { to: flags.to } : {}), ...(catArr && catArr.length ? { category: catArr[0] } : {}), ...(flags.calendar !== undefined ? { calendar: flags.calendar } : {}) }];
+                case 'read': return need(p[0], 'calendar TARGET read ID') ?? ['calendar.read', { target, id: p[0], ...(flags.calendar !== undefined ? { calendar: flags.calendar } : {}) }];
                 case 'freebusy': return need(p[0], 'calendar TARGET freebusy "a@b,c@d" [--from DATE] [--to DATE]') ?? ['calendar.freebusy', { target, who: p.join(','), ...(flags.from !== undefined ? { from: flags.from } : {}), ...(flags.to !== undefined ? { to: flags.to } : {}) }];
                 case 'attach': {
                     if (p.length < 2) return { refused: 'calendar TARGET attach EVENT_ID FILE' };
@@ -259,7 +293,9 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), wait, 
     let dir;
     const at = args.indexOf('--dir');
     if (at >= 0) { dir = args[at + 1]; if (!dir) return { code: 64, out: '', err: '--dir needs a folder.\n' }; args.splice(at, 2); }
-    if (['--help', '-h', 'help'].includes(args[0])) return { code: 0, out: `${HELP}\n`, err: '' };
+    if (['--help', '-h', 'help'].includes(args[0])) return { code: 0, out: `${helpOf(args[1])}\n`, err: '' };
+    /* `tether calendar --help` (or with its target): that kind's commands. */
+    if (args.length >= 2 && ['--help', '-h'].includes(args.at(-1))) return { code: 0, out: `${helpOf(args[0])}\n`, err: '' };
     if (args[0] === '--version') return { code: 0, out: `${VERSION}\n`, err: '' };
     const what = read(args);
     if (what.refused) return { code: 64, out: '', err: `${what.refused}\n` };

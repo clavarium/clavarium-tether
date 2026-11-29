@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { read, run } from '../bin/cli.mjs';
+import { read, run, HELP } from '../bin/cli.mjs';
 
 const clean = mkdtempSync(join(tmpdir(), 'tether-cli-'));  /* no FOLDER here or above */
 const opts = { cwd: clean, env: {} };
@@ -79,4 +79,28 @@ test('mcp: its tools listed from the folder, one called as the same mcp.call; ba
     assert.doesNotMatch(r.out, /other|why \(/);
     const none = await run(['mcp', 'nope'], { cwd: dir, env: {} });
     assert.equal(none.code, 1); assert.match(none.err, /No tools of nope here/);
+});
+
+test('help in two steps (29-11): the kinds first, then one kind\'s commands; every command of the full list is under one kind', async () => {
+    const top = (await run(['--help'])).out;
+    assert.match(top, /calendar +a calendar: its calendars \(shared ones too\)/);
+    assert.doesNotMatch(top, /calendar TARGET list/, 'not every command at once');
+    assert.ok(top.split('\n').length < 30, 'short');
+    for (const ask of [['help', 'calendar'], ['help', 'agenda'], ['calendar', '--help'], ['calendar', 'cal-x', '--help']]) {
+        const out = (await run(ask)).out;
+        assert.match(out, /calendar TARGET calendars/, ask.join(' '));
+        assert.doesNotMatch(out, /mail TARGET/, ask.join(' '));
+    }
+    assert.equal((await run(['help', 'all'])).out, `${HELP}\n`);
+    /* Nothing lost: each command line of the full list is shown by one kind (serve aside: not an agent's). */
+    const shown = new Set();
+    for (const k of ['terminal', 'files', 'mail', 'calendar', 'contacts', 'browser', 'mcp']) for (const l of (await run(['help', k])).out.split('\n')) shown.add(l);
+    const missing = HELP.split('\n').filter((l) => l.startsWith('  tether ') && !/^  tether (serve|pending|notices|withdraw)\b/.test(l) && l.trim() !== 'tether' && !/^  tether +your targets/.test(l) && !shown.has(l));
+    assert.deepEqual(missing, []);
+});
+
+test('calendar calendars and --calendar (29-11): the account\'s calendars, one of them read', () => {
+    assert.deepEqual(read(['calendar', 'cal-x', 'calendars']), ['calendar.calendars', { target: 'cal-x' }]);
+    assert.equal(read(['calendar', 'cal-x', 'list', '--calendar', 'team@example.org'])[1].calendar, 'team@example.org');
+    assert.deepEqual(read(['calendar', 'cal-x', 'read', 'ev1', '--calendar', 'team@example.org']), ['calendar.read', { target: 'cal-x', id: 'ev1', calendar: 'team@example.org' }]);
 });
