@@ -25,7 +25,7 @@ import { no, Refused } from '../../server/verbs.mjs';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { refreshAccess, thunderbird, PROVIDERS } from '../oauth.mjs';
-import { discover, responses, props, prop, setProps, eventOf, newEvent, newUid, escapeText, unescapeText, timeLine, stamp, localToUtc, TZ as DAV_TZ } from '../dav.mjs';
+import { discover, ALL, responses, props, prop, setProps, eventOf, newEvent, newUid, escapeText, unescapeText, timeLine, stamp, localToUtc, TZ as DAV_TZ } from '../dav.mjs';
 
 /* An invitation's text, at most, in a list's data (200 events). */
 const NOTES_MAX = 2000;
@@ -194,7 +194,31 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             return res;
         };
     }
+    /* ANOTHER CALENDAR OF THE ACCOUNT (shared calendars, 29-11): `target.calendar`, an id from calendar-calendars --
+       on Google its calendar id (each calendar has its own CalDAV folder, the primary one being the address);
+       elsewhere a folder of the same server (never another host: the password goes with the request) or a name. */
+    const otherFolder = async (target, ctx) => {
+        const cal = String(target.calendar).trim();
+        if (providerOf(target) === 'google') {
+            const id = /^https:\/\/apidata\.googleusercontent\.com\/caldav\/v2\/([^/]+)\//.exec(cal)?.[1];
+            const plain = id ? decodeURIComponent(id) : cal;
+            if (!plain || /[\/\s]/.test(plain)) no(`${target.title}: "${cal}" is not a calendar id -- take one from calendar-calendars`);
+            return CALDAV(plain);
+        }
+        const key = `${target.id}\n${cal}`;
+        if (folders.has(key)) return folders.get(key);
+        const home = new URL(/^https?:\/\//i.test(target.config.caldav) ? target.config.caldav : `https://${target.config.caldav}`);
+        let found;
+        if (/^https:\/\//i.test(cal)) {
+            let u; try { u = new URL(cal); } catch { no(`${target.title}: "${cal}" is not an address`); }
+            if (u.origin !== home.origin) no(`${target.title}: that calendar is on another server (${u.host}) -- only this account's calendars are read here`);
+            found = u.href;
+        } else found = await discover(davRequest(target, ctx), home.href, 'calendar', cal);
+        folders.set(key, found);
+        return found;
+    };
     async function folderOf(target, ctx) {
+        if (target.calendar) return otherFolder(target, ctx);
         if (providerOf(target) === 'google') return CALDAV(userOf(target));
         if (folders.has(target.id)) return folders.get(target.id);
         let start;
@@ -531,6 +555,8 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
            future, so the agent can look at any week or month, not only what's next. */
         async 'calendar.list'(target, a, ctx) {
             const provider = providerOf(target);
+            /* Another calendar of the account (shared with it): read only (29-11). */
+            if (a.calendar) target = { ...target, calendar: String(a.calendar) };
             const when = (s) => { const d = s ? new Date(s) : null; return d && !Number.isNaN(d.getTime()) ? d.toISOString() : null; };
             const from = when(a.from) ?? new Date().toISOString();
             const to = when(a.to) ?? new Date(new Date(from).getTime() + 365 * 86_400_000).toISOString();
@@ -548,7 +574,8 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             /* Google over CalDAV (the REST API its client cannot use); Microsoft over Graph. */
             if (provider !== 'microsoft') return davVerbs.list(target, a, ctx, { from, to }, pack);
             const api = API[provider];
-            const res = await call(target, ctx, 'GET', api.list(LIST_MAX, { from, to }));
+            const listUrl = target.calendar ? api.list(LIST_MAX, { from, to }).replace('/me/calendarView?', `/me/calendars/${encodeURIComponent(target.calendar)}/calendarView?`) : api.list(LIST_MAX, { from, to });
+            const res = await call(target, ctx, 'GET', listUrl);
             if (!res.ok) no(`${target.title}: ${res.status} ${await bodyError(res)}`.trim());
             const json = await res.json();
             let items = api.items(json);
@@ -556,12 +583,44 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             if (a.category) { const want = String(a.category).toLowerCase(); items = items.filter((e) => (e.categories ?? []).some((c) => String(c).toLowerCase() === want)); }
             return pack(items.map(api.brief), Boolean(json['@odata.nextLink']), items.map(graphEvent));
         },
+        /* THE CALENDARS OF THE ACCOUNT (29-11): its own and those others share with it (once added to its list:
+           "Other calendars" on Google, accepted in Outlook), each with the id calendar-list and calendar-read take.
+           Shared ones are read here, not written (for now). */
+        async 'calendar.calendars'(target, a, ctx) {
+            const provider = providerOf(target);
+            let cals = [];
+            if (provider === 'microsoft') {
+                const res = await call(target, ctx, 'GET', 'https://graph.microsoft.com/v1.0/me/calendars?$top=100&$select=id,name,canEdit,isDefaultCalendar,owner');
+                if (!res.ok) no(`${target.title}: ${res.status} ${await bodyError(res)}`.trim());
+                cals = ((await res.json()).value ?? []).map((c) => ({ id: c.id, name: c.name ?? '', main: c.isDefaultCalendar === true, owner: c.owner?.address ?? '', write: c.canEdit === true }));
+            } else if (provider === 'google') {
+                /* Google's own list first (it says who owns each and what the user may do); its CalDAV home if that is closed to this client. */
+                let res = null;
+                try { res = await fetchImpl('https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250', { headers: { Authorization: `Bearer ${await access(target, ctx)}` }, signal: AbortSignal.timeout(TIMEOUT_MS) }); }
+                catch (e) { if (e instanceof Refused) throw e; }
+                if (res?.ok) {
+                    cals = ((await res.json()).items ?? []).map((c) => ({ id: c.id, name: c.summaryOverride || c.summary || c.id, main: c.primary === true, owner: c.primary ? '' : (c.accessRole === 'owner' ? 'you' : ''), write: ['owner', 'writer'].includes(c.accessRole), busyOnly: c.accessRole === 'freeBusyReader' }));
+                } else {
+                    const user = userOf(target);
+                    const found = await discover(davRequest(target, ctx), `https://apidata.googleusercontent.com/caldav/v2/${encodeURIComponent(user)}/user`, 'calendar', ALL);
+                    cals = found.map((f) => { const id = decodeURIComponent(/\/caldav\/v2\/([^/]+)\//.exec(f.url)?.[1] ?? f.url); return { id, name: f.name || id, main: id.toLowerCase() === user.toLowerCase() }; });
+                }
+            } else {
+                const home = /^https?:\/\//i.test(target.config.caldav) ? target.config.caldav : `https://${target.config.caldav}`;
+                cals = (await discover(davRequest(target, ctx), home, 'calendar', ALL)).map((f) => ({ id: f.url, name: f.name, main: false }));
+            }
+            if (!cals.length) return { text: 'No calendar found in this account.', size: 34, data: { calendars: [] } };
+            const line = (c) => `${c.id}\n  ${c.name}${c.main ? '  (main: the one this target reads and writes by default)' : `  (${c.busyOnly ? 'busy times only' : 'read here'}${c.owner && c.owner !== 'you' ? `; owner ${c.owner}` : ''})`}`;
+            const text = `${cals.map(line).join('\n')}\n\nGive an id as "calendar" to calendar-list or calendar-read to read that calendar. Writing (create, change, delete, answer) stays on the main calendar.`;
+            return { text, size: Buffer.byteLength(text), data: { calendars: cals } };
+        },
         /* One event in full, by its id. */
         async 'calendar.read'(target, a, ctx) {
             const provider = providerOf(target);
+            if (a.calendar) target = { ...target, calendar: String(a.calendar) };
             if (provider !== 'microsoft') return davVerbs.read(target, a, ctx);
             const api = API[provider];
-            const res = await call(target, ctx, 'GET', api.event(String(a.id)));
+            const res = await call(target, ctx, 'GET', target.calendar ? `https://graph.microsoft.com/v1.0/me/calendars/${encodeURIComponent(target.calendar)}/events/${encodeURIComponent(String(a.id))}` : api.event(String(a.id)));
             if (res.status === 404) no('no such event');
             if (!res.ok) no(`${target.title}: ${res.status} ${await bodyError(res)}`.trim());
             /* Read as the CalDAV path reads (05-11: it was a raw JSON dump): who, when, where, answers, notes. */

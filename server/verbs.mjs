@@ -98,6 +98,7 @@ export const VERBS = Object.freeze({
     'mail.reply': { reads: false, kinds: ['mail'], needs: ['uid', 'body'] },
     'mail.forward': { reads: false, kinds: ['mail'], needs: ['uid', 'to'] },
     'calendar.list': { reads: true, kinds: ['calendar'], needs: [] },
+    'calendar.calendars': { reads: true, kinds: ['calendar'], needs: [] },
     'calendar.read': { reads: true, kinds: ['calendar'], needs: ['id'] },
     'calendar.freebusy': { reads: true, kinds: ['calendar'], needs: ['who'] },
     'calendar.create': { reads: false, kinds: ['calendar'], needs: ['title', 'start', 'end'] },
@@ -336,11 +337,11 @@ export function check(verb, a = {}) {
         }
         case 'withdraw': str('id', 100); str('reason', 300); break;
         case 'notices': if (a.all === true || a.all === 'true') out.all = true; break;
-        case 'calendar.list': str('from', 64); str('to', 64); str('category', 200); break;
+        case 'calendar.list': str('from', 64); str('to', 64); str('category', 200); str('calendar', 1024); break;
         case 'calendar.category-add': str('name', 200); str('color', 40); break;
         case 'calendar.category-rename': str('name', 200); str('to', 200); str('color', 40); break;
         case 'calendar.category-delete': str('name', 200); break;
-        case 'calendar.read': str('id', 1024); break;
+        case 'calendar.read': str('id', 1024); str('calendar', 1024); break;
         case 'calendar.freebusy': str('who', 2000); str('from', 64); str('to', 64); break;
         case 'calendar.create': str('title', 400); str('start', 64); str('end', 64); str('where', 400); str('notes', TEXT_MAX, true); str('with', 1000); str('online', 20); cats(); break;
         case 'calendar.attach': str('id', 1024); file('attach', 5 * 1024 * 1024); str('attachName', 200); if (a.share === true || a.share === 'true') out.share = true; break;

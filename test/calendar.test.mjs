@@ -617,3 +617,40 @@ test('an invitation\'s text comes as plain text (no script, no tag), and its Tea
     assert.match(e.notes, /Rejoindre la réunion https:\/\/teams\.microsoft\.com\/l\/meetup-join\//);
     assert.match(e.online, /^https:\/\/teams\.microsoft\.com\/l\/meetup-join\/19%3ameeting_x\/0\?context=1$/);
 });
+
+test('shared calendars (29-11): calendar.calendars lists the account\'s calendars; list/read take one by its id, read only', async () => {
+    /* Google: its own list (REST) with who may do what. */
+    const s = server();
+    const gList = async (url, o) => (url.includes('calendarList') ? json({ items: [
+        { id: 'me@example.com', summary: 'Me', primary: true, accessRole: 'owner' },
+        { id: 'team@example.org', summary: 'Team', accessRole: 'reader' },
+        { id: 'boss@example.com', summary: 'Boss', accessRole: 'freeBusyReader' },
+    ] }) : s.fetch(url, o));
+    let r = await calendar({ fetch: gList }).run('calendar.calendars', G, {}, ctx());
+    assert.deepEqual(r.data.calendars.map((c) => [c.id, c.main, c.write]), [['me@example.com', true, true], ['team@example.org', false, false], ['boss@example.com', false, false]]);
+    assert.match(r.text, /busy times only/);
+    /* Its list read with one: that calendar's own CalDAV folder, the id encoded. */
+    const s2 = server();
+    await calendar({ fetch: s2.fetch }).run('calendar.list', G, { calendar: 'team@example.org' }, ctx());
+    assert.ok(s2.calls.find((c) => c.method === 'REPORT').url.includes('/caldav/v2/team%40example.org/events/'));
+    await assert.rejects(calendar({ fetch: s2.fetch }).run('calendar.list', G, { calendar: '../x y' }, ctx()), /not a calendar id/);
+    /* Google's list closed to this client: its CalDAV home instead. */
+    const home = `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:response><D:href>/caldav/v2/me%40example.com/user</D:href><D:propstat><D:prop><C:calendar-home-set><D:href>/caldav/v2/me%40example.com/</D:href></C:calendar-home-set></D:prop></D:propstat></D:response></D:multistatus>`;
+    const folders = `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:response><D:href>/caldav/v2/me%40example.com/events/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype><D:displayname>Me</D:displayname></D:prop></D:propstat></D:response><D:response><D:href>/caldav/v2/team%40example.org/events/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/><C:calendar/></D:resourcetype><D:displayname>Team</D:displayname></D:prop></D:propstat></D:response></D:multistatus>`;
+    const dav = async (url, o = {}) => {
+        if (url.includes('calendarList')) return json({ error: { message: 'API not enabled' } }, 403);
+        if (o.method === 'PROPFIND') return xml(o.headers?.Depth === '1' ? folders : home);
+        return s.fetch(url, o);
+    };
+    r = await calendar({ fetch: dav }).run('calendar.calendars', G, {}, ctx());
+    assert.deepEqual(r.data.calendars.map((c) => [c.id, c.main]), [['me@example.com', true], ['team@example.org', false]]);
+    /* Microsoft: /me/calendars, then that calendar's own view and events. */
+    const m = server();
+    const mf = async (url, o) => (url.includes('/me/calendars?') ? json({ value: [{ id: 'AAA', name: 'Calendar', isDefaultCalendar: true, canEdit: true }, { id: 'BBB=', name: 'Anna', canEdit: false, owner: { address: 'anna@example.com' } }] }) : m.fetch(url, o));
+    r = await calendar({ fetch: mf }).run('calendar.calendars', M, {}, ctx());
+    assert.match(r.text, /owner anna@example\.com/);
+    await calendar({ fetch: mf }).run('calendar.list', M, { calendar: 'BBB=' }, ctx());
+    assert.ok(m.calls.some((c) => c.url.includes('/me/calendars/BBB%3D/calendarView?')));
+    await calendar({ fetch: mf }).run('calendar.read', M, { calendar: 'BBB=', id: 'm1' }, ctx());
+    assert.ok(m.calls.some((c) => c.url.includes('/me/calendars/BBB%3D/events/m1')));
+});

@@ -27,6 +27,8 @@ const hrefIn = (text) => (text ? decodeXml(new RegExp(tag('href'), 'i').exec(tex
    given whole is kept; a server's address is asked, the standard way (RFC 6764 /
    4791 / 6352): the well-known entry, the signed-in user's principal, its home,
    then the first calendar (or address book) in it -- or the one named. */
+/* Given as `named`: every folder found, not one (see the end). */
+export const ALL = Symbol('every folder');
 export async function discover(request, start, kind, named) {
     const isCal = kind === 'calendar';
     kind = isCal ? 'calendar' : 'address book';
@@ -43,7 +45,7 @@ export async function discover(request, start, kind, named) {
     const isFolder = (r) => new RegExp(`<(?:[A-Za-z0-9_-]+:)?resourcetype[^>]*>[\\s\\S]*?<(?:[A-Za-z0-9_-]+:)?${isCal ? 'calendar' : 'addressbook'}[\\s/>]`, 'i').test(r.block);
     /* Already a calendar (address book) folder? */
     const here = await find(base.href, 0, `<D:resourcetype/><D:current-user-principal/><C:${home}/>`);
-    if (here?.list[0] && isFolder(here.list[0])) return base.href;
+    if (here?.list[0] && isFolder(here.list[0]) && named !== ALL) return base.href;
     let homeUrl = hrefIn(here?.list[0]?.value(home));
     if (!homeUrl) {
         let principal = hrefIn(here?.list[0]?.value('current-user-principal'));
@@ -58,6 +60,9 @@ export async function discover(request, start, kind, named) {
     }
     const listed = await find(new URL(homeUrl, base).href, 1, '<D:resourcetype/><D:displayname/>');
     const folders = (listed?.list ?? []).filter(isFolder);
+    /* EVERY ONE (shared calendars, 29-11): the folders themselves, for a list -- the user's own and those shared with it
+       that its server keeps in its home. */
+    if (named === ALL) return folders.map((f) => ({ url: new URL(f.href, base).href, name: String(f.value('displayname') ?? '').trim() || f.href.replace(/\/$/, '').split('/').pop() }));
     if (!folders.length) no(`no ${kind} in that account at ${base.host}`);
     const pick = named ? folders.find((f) => String(f.value('displayname') ?? '').trim().toLowerCase() === String(named).trim().toLowerCase() || f.href.replace(/\/$/, '').split('/').pop() === named) : folders[0];
     if (!pick) no(`no ${kind} named "${named}" -- there are: ${folders.map((f) => (f.value('displayname') || f.href).trim()).join(', ')}`);
