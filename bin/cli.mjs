@@ -54,7 +54,7 @@ export const HELP = `${NAME}: act on the targets you were given (machines, folde
   ${NAME} mail TARGET send --to "a@b,c@d" --subject "..." --body "..." [--cc "..."] [--attach FILE ...]   (--attach repeats, or --attach A,B)
   ${NAME} calendar TARGET calendars                       the account's calendars: its main one and those shared with you, each with its id
   ${NAME} calendar TARGET list [--from DATE] [--to DATE] [--calendar ID]   events in a window (default: from now on; the main calendar unless --calendar)
-  ${NAME} calendar TARGET read ID [--calendar ID]
+  ${NAME} calendar TARGET read ID [--calendar ID]      (--calendar ID also on create, update, delete, attach, detach: a shared calendar your account may write)
   ${NAME} calendar TARGET freebusy "a@b,c@d" [--from DATE] [--to DATE]   when others are busy (where the calendar shares it)
   ${NAME} calendar TARGET create --title "..." --start ISO --end ISO [--where "..."] [--notes "..."] [--with "a@b,c@d"] [--category "Internal"]
   ${NAME} calendar TARGET update EVENT_ID [--title] [--start] [--end] [--where] [--notes] [--with] [--category NAME|none]
@@ -123,7 +123,15 @@ const readB64 = (p) => { try { return readFileSync(p).toString('base64'); } catc
 
 /* A command line, read: [verb, args] or { refused }. For `files write`, a --from
    local file is read by run(); other verbs keep --from as a plain value. */
+/* --calendar ID on every calendar verb that takes one (29-11): another calendar of the account. */
+const CAL_TAKES = new Set(['calendar.list', 'calendar.read', 'calendar.create', 'calendar.update', 'calendar.delete', 'calendar.attach', 'calendar.detach']);
 export function read(argv) {
+    const got = readOne(argv);
+    if (!Array.isArray(got) || !CAL_TAKES.has(got[0]) || got[1].calendar !== undefined) return got;
+    const i = argv.indexOf('--calendar');
+    return i >= 0 && argv[i + 1] !== undefined ? [got[0], { ...got[1], calendar: argv[i + 1] }] : got;
+}
+function readOne(argv) {
     const flags = {}; const words = [];
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];

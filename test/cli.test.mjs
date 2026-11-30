@@ -104,3 +104,9 @@ test('calendar calendars and --calendar (29-11): the account\'s calendars, one o
     assert.equal(read(['calendar', 'cal-x', 'list', '--calendar', 'team@example.org'])[1].calendar, 'team@example.org');
     assert.deepEqual(read(['calendar', 'cal-x', 'read', 'ev1', '--calendar', 'team@example.org']), ['calendar.read', { target: 'cal-x', id: 'ev1', calendar: 'team@example.org' }]);
 });
+
+test('--calendar on the calendar verbs that write too (29-11)', () => {
+    assert.equal(read(['calendar', 'cal-x', 'delete', 'ev1', '--calendar', 'team@example.org'])[1].calendar, 'team@example.org');
+    assert.equal(read(['calendar', 'cal-x', 'create', '--title', 'T', '--start', '2030-01-02T09:00', '--end', '2030-01-02T10:00', '--calendar', 'team@example.org'])[1].calendar, 'team@example.org');
+    assert.equal(read(['calendar', 'cal-x', 'list'])[1].calendar, undefined);
+});

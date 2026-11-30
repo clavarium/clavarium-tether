@@ -160,6 +160,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
         let res;
         try { res = await fetchImpl(url, { method, headers, ...(json !== undefined ? { body: JSON.stringify(json) } : {}), signal: AbortSignal.timeout(TIMEOUT_MS) }); }
         catch (e) { if (e instanceof Refused) throw e; no(`${target.title}: ${e?.name === 'TimeoutError' ? 'the calendar did not answer in time' : 'cannot reach the calendar'}${method === 'GET' ? '' : ' -- it may have been done: check before asking again'}`); }
+        if (res.status === 403 && target.calendar) no(`${target.title}: this calendar (${target.calendar}) is read only for this account -- nothing was done`);
         if (res.status === 401 || res.status === 403) no(`${target.title}: not authorized -- reconnect the account (the calendar scope may be missing)`);
         return res;
     }
@@ -175,6 +176,8 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
     const userOf = (target) => { const u = String(target.config?.user ?? '').trim(); if (!u) no(`${target.title}: ${providerOf(target) === 'google' ? 'reconnect the account so it carries its address (the Google calendar needs it)' : 'set its account (user)'}`); return u; };
     const CALDAV = (user) => `https://apidata.googleusercontent.com/caldav/v2/${encodeURIComponent(user)}/events/`;
     const folders = new Map();   /* target.id -> its calendar folder, once found */
+    /* One event on Microsoft: in the main calendar, or in another calendar of the account (one shared with it, 29-11). */
+    const msEvent = (target, id) => (target.calendar ? `https://graph.microsoft.com/v1.0/me/calendars/${encodeURIComponent(target.calendar)}/events/${encodeURIComponent(String(id))}` : API.microsoft.event(String(id)));
     /* A request to the calendar server with the target's credentials. */
     function davRequest(target, ctx) {
         return async (method, url, { headers = {}, body } = {}) => {
@@ -190,6 +193,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             catch (e) { if (e instanceof Refused) throw e; no(`${target.title}: ${e?.name === 'TimeoutError' ? 'the calendar did not answer in time' : 'cannot reach the calendar'}${['GET', 'PROPFIND', 'REPORT', 'OPTIONS'].includes(method) ? '' : ' -- it may have been done: check before asking again'}`); }
             /* 403 on a signed-in account: not allowed (a read-only or shared calendar), never "the password" (loop 45). */
             if (res.status === 403 && providerOf(target) !== 'google') no(`${target.title}: the calendar server does not allow this here (403: a read-only or shared calendar?) -- nothing was done`);
+            if (res.status === 403 && target.calendar) no(`${target.title}: this calendar (${target.calendar}) is read only for this account -- nothing was done`);
             if (res.status === 401 || res.status === 403) no(providerOf(target) === 'google' ? `${target.title}: not authorized -- reconnect the account (the calendar scope may be missing)` : `${target.title}: the calendar refused the user or the password`);
             return res;
         };
@@ -332,6 +336,21 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             const lines = [`${ev.summary || '(no title)'}`, `  ${ev.start}${ev.end ? ` — ${ev.end}` : ''} (${DAV_TZ})`];
             if (ev.location) lines.push(`  @ ${ev.location}`);
             if (ev.organizer) lines.push(`  organiser: ${ev.organizer}`);
+            /* WHO MADE IT (29-11): CalDAV says no creator for an event without guests; Google's own list of the event does,
+               when this client may ask it. Said if known, never guessed; nothing said when Google does not answer. */
+            if (providerOf(target) === 'google') {
+                const uid = decodeURIComponent(String(a.id ?? '').replace(/\/$/, '').split('/').pop() ?? '').replace(/\.ics$/i, '');
+                const cal = target.calendar || String(target.config?.user ?? '');
+                const eventId = uid.replace(/@google\.com$/i, '');
+                if (eventId && cal && /^[A-Za-z0-9_-]+$/.test(eventId)) {
+                    try {
+                        const res = await fetchImpl(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(cal)}/events/${encodeURIComponent(eventId)}?fields=creator`, { headers: { Authorization: `Bearer ${await access(target, ctx)}` }, signal: AbortSignal.timeout(TIMEOUT_MS) });
+                        const c = res.ok ? (await res.json()).creator : null;
+                        const who = c ? [c.displayName, c.email].filter(Boolean).join(' ') : '';
+                        if (who && who !== ev.organizer) lines.push(`  created by: ${who}`);
+                    } catch (e) { if (e instanceof Refused) throw e; }
+                }
+            }
             if (ev.attendees.length) lines.push(`  with: ${ev.attendees.map((x) => `${x.email}${x.status ? ` (${x.status})` : ''}`).join(', ')}`);
             if (ev.categories.length) lines.push(`  categories: ${ev.categories.join(', ')}`);
             if (ev.files.length) lines.push(`  files: ${ev.files.map((f) => f.name).join(', ')}`);
@@ -703,7 +722,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             if (online !== 'none' && online !== 'teams') no('--online is teams or none');
             const payload = api.body({ title: a.title, start: a.start, end: dayEnd(a.start, a.end), where: a.where, notes: a.notes, attendees, categories: categories ?? undefined });
             if (provider === 'microsoft' && online === 'teams') { payload.isOnlineMeeting = true; payload.onlineMeetingProvider = 'teamsForBusiness'; }
-            const res = await call(target, ctx, 'POST', api.create, payload);
+            const res = await call(target, ctx, 'POST', target.calendar ? `https://graph.microsoft.com/v1.0/me/calendars/${encodeURIComponent(target.calendar)}/events` : api.create, payload);
             if (!res.ok) no(`${target.title}: the event was not created (${res.status} ${await bodyError(res)})`.trim());
             const made = await res.json().catch(() => ({}));
             const teams = online !== 'teams' ? '' : made.isOnlineMeeting === false ? ', but Microsoft did NOT make its Teams meeting (add it with online "teams")' : made.isOnlineMeeting === true ? ', with a Teams meeting' : ', with a Teams meeting asked (read the event for its join link)';
@@ -722,7 +741,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
                on the next invitation update or resend. Split internal from external by
                the organiser's domain, and refuse an external audience unless `share`. */
             const internals = []; const externals = [];
-            const info = await call(target, ctx, 'GET', `https://graph.microsoft.com/v1.0/me/events/${ev}?$select=attendees,organizer,isOrganizer`);
+            const info = await call(target, ctx, 'GET', `${msEvent(target, a.id)}?$select=attendees,organizer,isOrganizer`);
             let mine = true;
             /* Who would receive it must be known before: an unread list is never taken as "nobody" (loop 5). */
             if (info.status === 404) no('no such event');
@@ -742,7 +761,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
                 no(`${externals.length} external participant(s): ${externals.join(', ')}. The file would reach them on the next invitation update/resend. Add --share (CLI) or share:true (MCP) to attach anyway.`);
             }
             const att = { '@odata.type': '#microsoft.graph.fileAttachment', name: String(a.attachName || 'attachment'), contentBytes: String(a.attach) };
-            const res = await call(target, ctx, 'POST', `https://graph.microsoft.com/v1.0/me/events/${ev}/attachments`, att);
+            const res = await call(target, ctx, 'POST', `${msEvent(target, a.id)}/attachments`, att);
             if (!res.ok) no(`${target.title}: the file was not attached (${res.status} ${await bodyError(res)})`.trim());
             const all = internals.length + externals.length;
             const who = !mine ? ' You are not the organiser: the file stays on your copy of the event, the others do not receive it.' : all
@@ -759,14 +778,14 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             const which = String(a.which ?? '').trim();
             if (!which) no('detach needs which attachment (its name or number)');
             const ev = encodeURIComponent(String(a.id));
-            const listed = await call(target, ctx, 'GET', `https://graph.microsoft.com/v1.0/me/events/${ev}/attachments?$select=id,name`);
+            const listed = await call(target, ctx, 'GET', `${msEvent(target, a.id)}/attachments?$select=id,name`);
             if (!listed.ok) no(`${target.title}: the event's attachments could not be read (${listed.status})`);
             const atts = (await listed.json()).value ?? [];
             if (!atts.length) no('this event has no attachment');
             const n = /^\d+$/.test(which) ? Number(which) - 1 : atts.findIndex((x) => (x.name || '').toLowerCase().includes(which.toLowerCase()));
             const att = atts[n];
             if (!att) no(`no attachment "${which}" — this event has: ${atts.map((x) => x.name).join(', ')}`);
-            const res = await call(target, ctx, 'DELETE', `https://graph.microsoft.com/v1.0/me/events/${ev}/attachments/${encodeURIComponent(att.id)}`);
+            const res = await call(target, ctx, 'DELETE', `${msEvent(target, a.id)}/attachments/${encodeURIComponent(att.id)}`);
             if (!res.ok) no(`${target.title}: the attachment was not removed (${res.status} ${await bodyError(res)})`.trim());
             return { text: `Removed ${att.name} from the event.`, size: 0 };
         },
@@ -777,7 +796,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             if (!a.id) no('delete needs the event id (from the list)');
             if (provider !== 'microsoft') { await ready(target, ctx); return wholeSeries(target, ctx, a.id, () => davVerbs.remove(target, a, ctx), { removes: true }); }
             const who = await peopleOf(target, ctx, a.id);
-            const res = await call(target, ctx, 'DELETE', API.microsoft.event(String(a.id)));
+            const res = await call(target, ctx, 'DELETE', msEvent(target, a.id));
             if (res.status === 404) no('no such event');
             if (!res.ok) no(`${target.title}: the event was not deleted (${res.status} ${await bodyError(res)})`.trim());
             /* What Microsoft does to the others, said (#12): the organiser's delete cancels for every invitee;
@@ -831,7 +850,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
                was not given: keep it on, and write the new notes ABOVE the meeting's own join block, kept as it was. */
             let keepTeams = patch.isOnlineMeeting === true;
             if (patch.body !== undefined && a.online === undefined) {
-                const info = await call(target, ctx, 'GET', `${API.microsoft.event(String(a.id))}?$select=isOnlineMeeting,onlineMeetingProvider,onlineMeeting,body`);
+                const info = await call(target, ctx, 'GET', `${msEvent(target, a.id)}?$select=isOnlineMeeting,onlineMeetingProvider,onlineMeeting,body`);
                 if (info.status === 404) no('no such event');
                 if (!info.ok) no(`${target.title}: the event could not be read to keep its Teams meeting (${info.status}) -- nothing was changed`);
                 {
@@ -847,16 +866,16 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             const newStart = a.start !== undefined ? String(a.start).trim() : (curDay ?? who.start);
             const newEnd = endAs !== undefined ? String(endAs).trim() : (who.isAllDay ? String(who.end).slice(0, 10) : who.end);
             const when = a.start !== undefined || a.end !== undefined ? ` Now ${isDay(newStart) ? daysSaid(newStart, isDay(newEnd) ? newEnd : newStart) : `${shortWhen(String(newStart))} — ${shortWhen(String(newEnd))}`} (${TZ}).` : '';
-            const res = await call(target, ctx, 'PATCH', API.microsoft.event(String(a.id)), patch);
+            const res = await call(target, ctx, 'PATCH', msEvent(target, a.id), patch);
             if (res.status === 404) no('no such event');
             if (!res.ok) no(`${target.title}: the event was not changed (${res.status} ${await bodyError(res)})`.trim());
             /* Checked, not trusted: a meeting that should be there and is not is put back (a new link, said so). */
             if (keepTeams) {
-                const after = await call(target, ctx, 'GET', `${API.microsoft.event(String(a.id))}?$select=isOnlineMeeting`).catch(() => ({ ok: false, status: 'no answer' }));
+                const after = await call(target, ctx, 'GET', `${msEvent(target, a.id)}?$select=isOnlineMeeting`).catch(() => ({ ok: false, status: 'no answer' }));
                 if (!after.ok) return { text: `Updated the event. Whether its Teams meeting is still there could not be checked (${after.status}): read the event.${when}${told(who, patch)}`, size: 0, watch: watchOf(a, who, patch) };
                 const still = Boolean((await after.json().catch(() => ({}))).isOnlineMeeting);
                 if (!still) {
-                    const again = await call(target, ctx, 'PATCH', API.microsoft.event(String(a.id)), { isOnlineMeeting: true, onlineMeetingProvider: patch.onlineMeetingProvider || 'teamsForBusiness' });
+                    const again = await call(target, ctx, 'PATCH', msEvent(target, a.id), { isOnlineMeeting: true, onlineMeetingProvider: patch.onlineMeetingProvider || 'teamsForBusiness' });
                     if (!again.ok) no(`${target.title}: the event was changed, but its Teams meeting was lost and could not be put back (${again.status}); add it again with --online teams`);
                     return { text: `Updated the event. Its Teams meeting had been dropped by Microsoft and was put back: the join link is new.${when}${told(who, patch)}`, size: 0, watch: watchOf(a, who, patch) };
                 }
@@ -918,7 +937,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
     /* Who an event concerns (Microsoft): its organiser, whether that is this account, its invitees. */
     /* Read before an act that concerns the others: an unread list is never taken as "nobody" (loop 10). */
     async function peopleOf(target, ctx, id) {
-        const res = await call(target, ctx, 'GET', `${API.microsoft.event(String(id))}?$select=subject,start,end,isAllDay,isOrganizer,organizer,attendees`);
+        const res = await call(target, ctx, 'GET', `${msEvent(target, id)}?$select=subject,start,end,isAllDay,isOrganizer,organizer,attendees`);
         if (res.status === 404) no('no such event');
         if (!res.ok) no(`${target.title}: the event could not be read first, to say who it concerns (${res.status}) -- nothing was done`);
         const j = await res.json().catch(() => null);
@@ -971,7 +990,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
     }
     async function answersOf(target, ctx, id) {
         if (providerOf(target) === 'microsoft') {
-            const res = await call(target, ctx, 'GET', `${API.microsoft.event(String(id))}?$select=attendees,isCancelled`);
+            const res = await call(target, ctx, 'GET', `${msEvent(target, id)}?$select=attendees,isCancelled`);
             if (res.status === 404) return null;
             if (!res.ok) throw new Error(String(res.status));
             const j = await res.json();
@@ -1009,6 +1028,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
        answered, changed or deleted -- its title, when, where, who organises and who
        comes -- and, for an invitation, what else already stands at that time. A read. */
     async function describe(verb, target, a, ctx) {
+        if (a?.calendar) target = { ...target, calendar: String(a.calendar) };
         /* A create: who is told, on the card before (loop 38). */
         if (verb === 'calendar.create') {
             const who = String(a.with ?? '').split(/[,;]/).map((x) => x.trim()).filter(Boolean);
@@ -1021,7 +1041,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
         const provider = providerOf(target);
         let ev;
         if (provider === 'microsoft') {
-            const res = await call(target, ctx, 'GET', `${API.microsoft.event(String(a.id))}?$select=subject,start,end,location,organizer,attendees,isOnlineMeeting`);
+            const res = await call(target, ctx, 'GET', `${msEvent(target, a.id)}?$select=subject,start,end,location,organizer,attendees,isOnlineMeeting`);
             if (!res.ok) return null;
             const j = await res.json();
             ev = { title: j.subject ?? '', start: shortWhen(j.start?.dateTime), end: shortWhen(j.end?.dateTime), where: j.location?.displayName ?? '', organizer: j.organizer?.emailAddress?.address ?? '',
@@ -1075,6 +1095,8 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
         describe,
         async run(verb, target, a, ctx) {
             if (!verbs[verb]) no(`${verb} is not done by this connector`);
+            /* Another calendar of the account (shared with it, 29-11): every verb that takes one acts there. */
+            if (a?.calendar) target = { ...target, calendar: String(a.calendar) };
             const { watch: w, ...r } = await verbs[verb](target, a, ctx);
             if (w) r.text += watchEvent(target, ctx.agent, w);
             return r;

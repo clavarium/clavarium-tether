@@ -667,3 +667,23 @@ test('calendar.list (CalDAV) keeps the window: dates of a series sent whole are 
     assert.match(r.text, /Weekly/, 'the series itself stays');
     assert.doesNotMatch(r.text, /Moved once/, 'a date of another week: out');
 });
+
+test('writing in a shared calendar (29-11): Google CalDAV in its own folder, Microsoft in its own events; a read-only one says so; who made an event, when Google says', async () => {
+    const s = server();
+    await calendar({ fetch: s.fetch }).run('calendar.create', G, { calendar: 'team@example.org', title: 'Works', start: '2030-01-02T09:00:00', end: '2030-01-02T10:00:00' }, ctx());
+    assert.ok(s.calls.some((c) => c.method === 'PUT' && c.url.includes('/caldav/v2/team%40example.org/events/')), 'put in the shared calendar\'s folder');
+    const m = server();
+    await calendar({ fetch: m.fetch }).run('calendar.create', M, { calendar: 'BBB=', title: 'Works', start: '2030-01-02T09:00:00', end: '2030-01-02T10:00:00' }, ctx());
+    assert.ok(m.calls.some((c) => c.method === 'POST' && c.url === 'https://graph.microsoft.com/v1.0/me/calendars/BBB%3D/events'));
+    await calendar({ fetch: m.fetch }).run('calendar.delete', M, { calendar: 'BBB=', id: 'm1' }, ctx());
+    assert.ok(m.calls.some((c) => c.method === 'DELETE' && c.url.includes('/me/calendars/BBB%3D/events/m1')));
+    /* Read only for this account: said as such, never "reconnect". */
+    const ro = async (url, o = {}) => (o.method === 'PUT' ? new Response('', { status: 403 }) : s.fetch(url, o));
+    await assert.rejects(calendar({ fetch: ro }).run('calendar.create', G, { calendar: 'team@example.org', title: 'X', start: '2030-01-02T09:00:00', end: '2030-01-02T10:00:00' }, ctx()), /read only for this account/);
+    /* Who made it: Google's own answer, when it gives one. */
+    const who = async (url, o = {}) => (url.includes('/calendar/v3/calendars/') && url.includes('fields=creator') ? json({ creator: { email: 'dad@example.com', displayName: 'Dad' } }) : s.fetch(url, o));
+    const r = await calendar({ fetch: who }).run('calendar.read', G, { calendar: 'team@example.org', id: '/caldav/v2/team%40example.org/events/abc123%40google.com.ics' }, ctx());
+    assert.match(r.text, /created by: Dad dad@example\.com/);
+    const none = await calendar({ fetch: s.fetch }).run('calendar.read', G, { id: '/caldav/v2/me%40example.com/events/abc123%40google.com.ics' }, ctx());
+    assert.doesNotMatch(none.text, /created by/, 'nothing said when Google does not say');
+});
