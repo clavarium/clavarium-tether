@@ -466,16 +466,21 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
     const busy = new Set();
     const pumped = new Map();
     const trimmedTo = new Map();
-    const write = (side, line) => { mkdirSync(side.dir, { recursive: true }); appendFileSync(join(side.dir, 'answers.jsonl'), `${JSON.stringify({ at: new Date(now()).toISOString(), ...line })}\n`); };
+    /* Folders holding a file handed over (up to 10 MB a piece, read into memory): taken out of the mailbox once it is old. */
+    const heavy = new Map();
+    const FILE_KEEP_MS = 5 * 60_000;
+    const write = (side, line) => { if (typeof line.text === 'string' && line.text.includes('[[media file ')) heavy.set(side.dir, now()); mkdirSync(side.dir, { recursive: true }); appendFileSync(join(side.dir, 'answers.jsonl'), `${JSON.stringify({ at: new Date(now()).toISOString(), ...line })}\n`); };
     function rotate(side) {
         const answersFile = join(side.dir, 'answers.jsonl');
         try {
             const a = lstatSync(answersFile, { throwIfNoEntry: false });
             /* Past ROTATE_BYTES, and twice what it kept the last time: a last hour bigger than that is not written again each turn. */
-            if (a?.isFile() && a.size > Math.max(ROTATE_BYTES, 2 * (trimmedTo.get(side.dir) ?? 0))) {
+            const drop = heavy.has(side.dir) && now() - heavy.get(side.dir) > FILE_KEEP_MS;
+            if (a?.isFile() && (drop || a.size > Math.max(ROTATE_BYTES, 2 * (trimmedTo.get(side.dir) ?? 0)))) {
+                if (drop) heavy.delete(side.dir);
                 /* A file handed over long ago is in the agent's folder: not kept here too (01-12). */
                 const kept = lines(answersFile).filter((x) => now() - Date.parse(x.at) < KEEP_MS || busy.has(`${side.dir}\n${x.ask}`))
-                    .map((x) => (typeof x.text === 'string' && x.text.includes('[[media file ') && now() - Date.parse(x.at) > 5 * 60_000 ? { ...x, text: splitMedia(x.text).text } : x));
+                    .map((x) => (typeof x.text === 'string' && x.text.includes('[[media file ') && now() - Date.parse(x.at) > FILE_KEEP_MS ? { ...x, text: splitMedia(x.text).text } : x));
                 const tmp = `${answersFile}.new`;
                 rmSync(tmp, { force: true });
                 writeFileSync(tmp, kept.map((x) => `${JSON.stringify(x)}\n`).join(''), { flag: 'wx' });
