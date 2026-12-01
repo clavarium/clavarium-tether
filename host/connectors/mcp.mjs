@@ -40,6 +40,8 @@ export const PROTOCOL = '2025-06-18';
 export const CALL_MS = 60_000;
 export const LIST_MS = 30_000;
 export const BODY_MAX = 2 * 1024 * 1024;
+/* An answer to a call may carry a file of 10 MB (base64: a third more). */
+export const CALL_MAX = 15 * 1024 * 1024;
 export const PAGES_MAX = 20;
 export const PER_MINUTE = 60;
 export const PER_DAY = 1000;
@@ -170,7 +172,7 @@ export function mcp({ fetch: f = globalThis.fetch, now = () => Date.now(), liste
             const type = String(res.headers.get('content-type') ?? '');
             let answer = null;
             if (type.includes('text/event-stream') && res.body) {
-                for await (const ev of events(res.body, { signal: abort.signal })) {
+                for await (const ev of events(res.body, { max: method === 'tools/call' ? CALL_MAX : BODY_MAX, signal: abort.signal })) {
                     const m = parse(ev.data);
                     if (!m || typeof m !== 'object') continue;
                     if (m.id === id && (m.result !== undefined || m.error !== undefined)) { answer = m; break; }
@@ -178,7 +180,7 @@ export function mcp({ fetch: f = globalThis.fetch, now = () => Date.now(), liste
                 }
                 try { await res.body.cancel(); } catch { /* done */ }
             } else {
-                const m = parse(await capped(res));
+                const m = parse(await capped(res, method === 'tools/call' ? CALL_MAX : BODY_MAX));
                 answer = Array.isArray(m) ? m.find((x) => x?.id === id) : m;
             }
             if (!answer) no(`${t.title} gave no answer to ${method}`);

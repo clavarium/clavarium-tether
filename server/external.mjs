@@ -10,6 +10,9 @@
  * it changes (notifications/tools/list_changed). The list is only what to show: a call is checked
  * again by the keeper against its own catalog and rights, so a list the agent rewrote opens nothing.
  */
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { oneLine } from './verbs.mjs';
 import { classOf, toolDecide, readGuess } from './rights.mjs';
@@ -163,11 +166,29 @@ export function argsProblem(schema, args) {
    -> { text, size, toolError } */
 /* A picture or a sound in an answer, passed on up to this size (decoded); its type, plain. */
 export const MEDIA_MAX = 2 * 1024 * 1024;
+/* A FILE in an answer (01-12, a PDF of Slack: its content came, and only its reference was passed on): handed to the
+   agent's side, which puts it in its folder's files/ and says where. Never written by the keeper: the folder is the agent's. */
+export const FILE_MAX = 10 * 1024 * 1024;
+const TYPE_OK = /^[A-Za-z0-9.+-]{1,60}\/[A-Za-z0-9.+-]{1,100}$/;
+const EXT = { 'application/pdf': 'pdf', 'application/zip': 'zip', 'application/json': 'json', 'text/csv': 'csv', 'application/msword': 'doc', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx', 'image/jpeg': 'jpg', 'image/svg+xml': 'svg' };
+/* The end of the name it is saved under: from its type alone, never from a name the server gave. */
+export const extOf = (mime) => EXT[mime] ?? ((String(mime).split('/')[1] ?? '').replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase() || 'bin');
+/* What the agent's side does with what it was handed: pictures and sounds given back (or saved too, `all`), files saved. */
+export function saveMedia(folder, media, { all = false } = {}) {
+    const said = [];
+    for (const m of media) {
+        if (!all && m.type !== 'file') continue;
+        const path = join(folder, 'files', `mcp-${randomUUID()}.${extOf(m.mimeType)}`);
+        try { mkdirSync(join(folder, 'files'), { recursive: true }); writeFileSync(path, Buffer.from(m.data, 'base64'), { flag: 'wx', mode: 0o600 }); said.push(`Saved (${m.type}, ${m.mimeType}): ${path}`); }
+        catch (e) { said.push(`Not saved (${m.type}): ${e.code ?? e.message}`); }
+    }
+    return said;
+}
 const MIME_OK = /^(image|audio)\/[A-Za-z0-9.+-]{1,40}$/;
 /* The agent's side: an answer's text, and the pictures or sounds it carries (markers taken out). */
 export function splitMedia(text) {
     const media = [];
-    const rest = String(text ?? '').replace(/\n?\[\[media (image|audio) ((?:image|audio)\/[A-Za-z0-9.+-]{1,40}) ([A-Za-z0-9+/=]+)\]\]/g, (_, type, mimeType, data) => { media.push({ type, mimeType, data }); return ''; });
+    const rest = String(text ?? '').replace(/\n?\[\[media (image|audio|file) ([A-Za-z0-9.+-]{1,60}\/[A-Za-z0-9.+-]{1,100}) ([A-Za-z0-9+/=]+)\]\]/g, (_, type, mimeType, data) => { media.push({ type, mimeType, data }); return ''; });
     return { text: rest, media };
 }
 export function resultText(title, tool, result, { max = RESULT_MAX } = {}) {
@@ -184,10 +205,17 @@ export function resultText(title, tool, result, { max = RESULT_MAX } = {}) {
             else parts.push(`[${c.type}, ${kb} KB, ${mime || 'no type'}: not passed on${data.length * 3 / 4 > MEDIA_MAX ? ' (too large)' : ''}]`);
         }
         else if (c?.type === 'resource_link') parts.push(`[a link: ${oneLine(c.uri, 500)}${c.name ? ` (${oneLine(c.name, 100)})` : ''}]`);
+        else if (c?.type === 'resource' && typeof c.resource?.blob === 'string' && c.resource.blob) {
+            const data = c.resource.blob; const bytes = data.length * 3 / 4; const given = oneLine(c.resource.mimeType, 120).split(';')[0].trim();
+            const mime = TYPE_OK.test(given) ? given : 'application/octet-stream';
+            if (bytes <= FILE_MAX && /^[A-Za-z0-9+/=]+$/.test(data)) { media.push(`[[media file ${mime} ${data}]]`); parts.push(`[a file, ${Math.round(bytes / 1024)} KB, ${mime}: ${oneLine(c.resource.uri, 500)}]`); }
+            else parts.push(`[a file, ${Math.round(bytes / 1024)} KB, ${mime}: not passed on (${bytes > FILE_MAX ? 'too large' : 'not readable'}): ${oneLine(c.resource.uri, 500)}]`);
+        }
         else if (c?.type === 'resource' && c.resource) parts.push(typeof c.resource.text === 'string' ? c.resource.text : `[a resource: ${oneLine(c.resource.uri, 500)}]`);
     }
     if (r.structuredContent !== undefined) { try { parts.push(JSON.stringify(r.structuredContent)); } catch { /* not JSON: left out */ } }
-    let body = parts.join('\n');
+    /* A server's own words never pass for our marker: only what was checked above is handed over. */
+    let body = parts.join('\n').replace(/\[\[media /g, '[ [media ');
     const size = Buffer.byteLength(body);
     let cut = '';
     if (body.length > max) { body = body.slice(0, max); cut = `\n[cut: ${size} bytes in all, the first ${max} characters shown]`; }

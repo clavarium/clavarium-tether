@@ -40,7 +40,7 @@ import { openStore } from '../server/store.mjs';
 import { VERBS, Refused, check, detail as detailOf, no, oneLine, isVerb, reads } from '../server/verbs.mjs';
 import { decide as rightsOf, ruleFrom, LEVELS, toolDecide, classesOf } from '../server/rights.mjs';
 import { lines, notices as noticesOf, sayNotices, TOOLS } from '../server/mcp.mjs';
-import { offered, catalogOf, freshened, catalogDiff, argsProblem, resultText, TOOLS_FILE, NEW_TOOLS, takenAtOnce } from '../server/external.mjs';
+import { offered, catalogOf, freshened, catalogDiff, argsProblem, resultText, splitMedia, TOOLS_FILE, NEW_TOOLS, takenAtOnce } from '../server/external.mjs';
 import { mcp as mcpConnector } from './connectors/mcp.mjs';
 import { openJournal, hide } from './journal.mjs';
 import { NAME } from '../server/name.mjs';
@@ -473,7 +473,9 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             const a = lstatSync(answersFile, { throwIfNoEntry: false });
             /* Past ROTATE_BYTES, and twice what it kept the last time: a last hour bigger than that is not written again each turn. */
             if (a?.isFile() && a.size > Math.max(ROTATE_BYTES, 2 * (trimmedTo.get(side.dir) ?? 0))) {
-                const kept = lines(answersFile).filter((x) => now() - Date.parse(x.at) < KEEP_MS || busy.has(`${side.dir}\n${x.ask}`));
+                /* A file handed over long ago is in the agent's folder: not kept here too (01-12). */
+                const kept = lines(answersFile).filter((x) => now() - Date.parse(x.at) < KEEP_MS || busy.has(`${side.dir}\n${x.ask}`))
+                    .map((x) => (typeof x.text === 'string' && x.text.includes('[[media file ') && now() - Date.parse(x.at) > 5 * 60_000 ? { ...x, text: splitMedia(x.text).text } : x));
                 const tmp = `${answersFile}.new`;
                 rmSync(tmp, { force: true });
                 writeFileSync(tmp, kept.map((x) => `${JSON.stringify(x)}\n`).join(''), { flag: 'wx' });
