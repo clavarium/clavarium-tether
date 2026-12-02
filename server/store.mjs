@@ -20,7 +20,7 @@ export { Refused };
 export const TARGETS_MAX = 200;
 const SECRET_NAME = /pass|secret|token|key|credential/i;
 const idOf = (text) => oneLine(text, 60).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-const empty = () => ({ v: 1, targets: {}, stopped: {} });
+const empty = () => ({ v: 1, targets: {}, stopped: {}, leases: {} });
 
 export function openStore(dir, { now = () => Date.now() } = {}) {
     mkdirSync(dir, { recursive: true });
@@ -166,6 +166,10 @@ export function openStore(dir, { now = () => Date.now() } = {}) {
             save({ op: 'tool-rights', target: t.id, agent });
             return structuredClone(g);
         },
+        /* AUTONOMIES FOR A WHILE (leases.mjs): kept here, so one whose time is not up outlives a restart. */
+        leases(agent) { return Object.values(s.leases).filter((l) => !agent || l.agent === agent).map(shown); },
+        putLease(lease) { s.leases[lease.id] = structuredClone(lease); save({ op: 'lease', agent: lease.agent }); },
+        dropLease(id) { const l = s.leases[id]; if (!l) return null; delete s.leases[id]; save({ op: 'lease-end', agent: l.agent }); return l; },
         /* Stopped: every call of that agent refused until a person opens again. "*" is everybody. */
         stopped(agent) { return !!(s.stopped['*'] || s.stopped[agent]); },
         stops() { return { ...s.stopped }; },

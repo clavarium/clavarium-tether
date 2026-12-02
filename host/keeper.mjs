@@ -15,6 +15,8 @@
  *   k.approvals();                the calls waiting for a person
  *   k.decide(id, 'yes' | 'no' | 'always', by, word, args)   args: an MCP call's text arguments as the person edited them (yes only)
  *   k.stop(agent?, by)            every target of an agent cut ("*" or none: everybody)
+ *   k.leases(agent?)              the autonomies running (leases.mjs): an agent's lines, its time and its count;
+ *                                 a lease is asked as a call ('lease'), decided with args { lines: [i], minutes }
  *   k.journal({ agent, target, since, limit })
  *   k.act(op, args, who)          a person's change from the page, or an agent's call: Promise<{ ok, text, data }>
  *   k.read(verb, args, by)        a person's read from the page (mail.open): never asked, journaled as theirs;
@@ -46,6 +48,7 @@ import { openJournal, hide } from './journal.mjs';
 import { NAME } from '../server/name.mjs';
 import { approvals as openApprovals, TIMEOUT_MS } from './approvals.mjs';
 import { cardOf } from '../server/cards.mjs';
+import { cleanLines, lineCovers, lineText, capOf, MINUTES_MAX, ESTIMATE_MAX } from '../server/leases.mjs';
 import { local as localConnector } from './connectors/local.mjs';
 import { ssh as sshConnector } from './connectors/ssh.mjs';
 import { webdav as webdavConnector } from './connectors/webdav.mjs';
@@ -211,7 +214,8 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             const mine = all.filter((t) => t.kind === 'mcp').length ? offered(all, who.id, { reserved: RESERVED }) : [];
             const list = all.filter((t) => t.grants[who.id]).map((t) => ({ id: t.id, title: t.title, kind: t.kind, level: t.grants[who.id].level, rules: t.grants[who.id].rules,
                 ...(t.kind === 'mcp' ? { tools: mine.filter((x) => x.target === t.id).length, ...(t.catalog?.needs ? { needs: t.catalog.needs } : {}) } : {}) }));
-            return { text: sayTargets(list), data: list };
+            const [l] = store.leases(who.id);
+            return { text: `${sayTargets(list)}${l ? `\nYour autonomy, until ${l.until}: ${l.count} of ${l.cap} actions used; ${l.lines.map((x) => lineText(x)).join('; ')}` : ''}`, data: list };
         }
         /* Its own requests still waiting for a person, and taking one back. Scoped to
            the agent: a conversation sees and withdraws only its own, never another's. */
@@ -228,6 +232,13 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             queue.withdraw(oneLine(a.id, 100), me.id, a.reason);
             journal.append({ agent: me, verb: 'withdraw', detail: oneLine(a.id, 100), ...(a.reason ? { word: oneLine(a.reason, 200) } : {}) });
             return { text: `Withdrew the request ${oneLine(a.id, 100)}: it can no longer be approved.` };
+        }
+        if (verb === 'lease') return askLease(a, who, me, held);
+        if (verb === 'lease.end') {
+            const [l] = store.leases(who.id);
+            if (!l) no('no autonomy of yours is running');
+            const e = endLease(l, 'done');
+            return { text: `Your autonomy ended: ${e.count} action${e.count === 1 ? '' : 's'} done.` };
         }
         const t = store.target(a.target);
         const g = t?.grants?.[who.id];
@@ -263,7 +274,9 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             try { conn.admit?.(t, who.id); } catch (e) { journal.append({ ...base, decision: 'refused', because: 'rate' }); throw e; }
         }
         let outcome = { decision: 'auto' }; let asked = null; let edited = [];
-        if (d.go === 'ask') {
+        /* A live autonomy that lists this call: not asked (leases.mjs) -- never beyond the level, never a destructive line. */
+        const lease = d.go === 'ask' && d.because !== 'destructive' ? leaseFor(who.id, t, verb, seen, tool) : null;
+        if (d.go === 'ask' && !lease) {
             /* "Always" on an external tool: yes for that tool, for this agent -- never for a destructive one (only the page sets that). */
             /* A destructive terminal line: asked each time, never "always". */
             const rule = tool ? (tool.class !== 'destructive' ? { kind: 'tool', value: tool.name } : null) : d.because === 'destructive' ? null : ruleFrom(verb, seen);
@@ -286,14 +299,7 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             const { request, decision } = queue.open({ ...base, card, level: g.level, ...(rule ? { rule } : {}), ...(editable.length ? { editable } : {}), ...(d.because === 'destructive' ? { destructive: d.risk?.kind ?? 'other' } : {}) });
             asked = request.id;
             if (editable.length) editing.set(request.id, tool ? { args: a.arguments, schema: tool.inputSchema, editable } : { verb, args: a, editable });
-            try { held?.(request); } catch { /* the folder's */ }
-            if (ask) {
-                Promise.resolve().then(() => ask(request)).then((v) => {
-                    if (!v || !queue.get(request.id)) return;
-                    const o = typeof v === 'string' ? { decision: v } : v;
-                    try { queue.decide(request.id, o.decision, byRef(o.by ?? PERSON), o.word); } catch { /* decided already */ }
-                }, () => {});
-            }
+            offer(request, held);
             try { outcome = await decision; } finally { editing.delete(request.id); }
             /* Approved as the person edited it: those arguments go, said in the journal and to the agent. */
             if (outcome.args && (outcome.decision === 'yes' || outcome.decision === 'always')) {
@@ -323,13 +329,7 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
                     }
                 } catch { /* the call is still approved */ }
             }
-            if (outcome.decision !== 'yes' && outcome.decision !== 'always') {
-                journal.append({ ...base, decision: outcome.decision, by: outcome.by, word: outcome.word });
-                if (outcome.decision === 'no') no(`refused by ${outcome.by?.name ?? 'a person'}${outcome.word ? `: "${outcome.word}"` : ''}`);
-                if (outcome.decision === 'timeout') no(`not answered within ${minutes} minute${minutes === 1 ? '' : 's'}: nothing was done`);
-                if (outcome.decision === 'withdrawn') no(`withdrawn by the AI${outcome.word ? `: "${outcome.word}"` : ''}: nothing was done`);
-                no('a person stopped everything for you: nothing was done');
-            }
+            if (outcome.decision !== 'yes' && outcome.decision !== 'always') notApproved(outcome, base);
             if (store.stopped(who.id)) no('a person stopped everything for you: nothing was done');
             /* A fresh tool approved: seen once, it goes by its class from now on (07-11). */
             if (tool?.fresh === true) {
@@ -351,11 +351,83 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
         if (ok && tool) res = resultText(t.title, tool.name, res);
         /* What happened is told even if the journal cannot keep it (a full disk): a done act is never answered "not done" (loop 18). */
         let unjournaled = false;
-        try { journal.append({ ...base, decision: outcome.decision, because: d.go === 'yes' ? d.because : undefined, by: outcome.by, ...(edited.length ? { edited: edited.join(', ') } : {}), ok: ok && !res?.toolError, error: error ?? (res?.toolError ? 'the tool reported an error' : undefined), size: res?.size, exit: res?.exit, ms: now() - started, request: asked }); } catch { unjournaled = true; }
+        const fine = ok && !res?.toolError;
+        if (lease && !fine) { const cur = store.leases(who.id).find((x) => x.id === lease.id); if (cur) store.putLease({ ...cur, failed: cur.failed + 1 }); }
+        try { journal.append({ ...base, decision: outcome.decision, because: lease ? 'lease' : d.go === 'yes' ? d.because : undefined, by: outcome.by, ...(edited.length ? { edited: edited.join(', ') } : {}), ok: fine, error: error ?? (res?.toolError ? 'the tool reported an error' : undefined), size: res?.size, exit: res?.exit, ms: now() - started, request: asked ?? lease?.id }); } catch { unjournaled = true; }
         if (ok && unjournaled) res = { ...res, text: `${res.text}\n(The journal could not record this act.)` };
         if (ok && edited.length) res = { ...res, text: `${res.text}\n(${outcome.by?.name ?? 'A person'} edited ${edited.join(', ')} before approving: what was sent is their text, not yours.)` };
         if (!ok) no(hide(error, known));
         return { text: hide(res.text, known), data: { ...(res.exit !== undefined ? { exit: res.exit } : {}), size: res.size ?? 0 } };
+    }
+
+    /* A request opened: told to the agent's folder (it keeps waiting), and to the host's `ask`. */
+    function offer(request, held) {
+        try { held?.(request); } catch { /* the folder's */ }
+        if (!ask) return;
+        Promise.resolve().then(() => ask(request)).then((v) => {
+            if (!v || !queue.get(request.id)) return;
+            const o = typeof v === 'string' ? { decision: v } : v;
+            try { queue.decide(request.id, o.decision, byRef(o.by ?? PERSON), o.word); } catch { /* decided already */ }
+        }, () => {});
+    }
+    /* A request that ended without a yes: journaled, and said to the agent. */
+    function notApproved(outcome, base) {
+        journal.append({ ...base, decision: outcome.decision, by: outcome.by, word: outcome.word });
+        if (outcome.decision === 'no') no(`refused by ${outcome.by?.name ?? 'a person'}${outcome.word ? `: "${outcome.word}"` : ''}`);
+        if (outcome.decision === 'timeout') no(`not answered within ${minutes} minute${minutes === 1 ? '' : 's'}: nothing was done`);
+        if (outcome.decision === 'withdrawn') no(`withdrawn by the AI${outcome.word ? `: "${outcome.word}"` : ''}: nothing was done`);
+        no('a person stopped everything for you: nothing was done');
+    }
+
+    /* ---- AUTONOMY FOR A WHILE (leases.mjs) ----
+       Asked once, through the same queue as any call (withdraw, timeout and stop work the same); the person may keep
+       fewer lines or a shorter time (decide's args). One live lease an agent: a new one takes the place of the old. */
+    const iso = (ms) => new Date(ms).toISOString();
+    async function askLease(a, who, me, held) {
+        const lines = cleanLines(a.lines, (id) => store.target(id), who.id);
+        if (!(a.minutes >= 1 && a.minutes <= MINUTES_MAX)) no(`minutes: from 1 to ${MINUTES_MAX}; for longer, ask again when it ends`);
+        if (!(a.estimate >= 1 && a.estimate <= ESTIMATE_MAX)) no(`estimate: how many actions, from 1 to ${ESTIMATE_MAX}`);
+        const title = (id) => store.target(id)?.title ?? id;
+        const card = { kind: 'lease', minutes: a.minutes, estimate: a.estimate, cap: capOf(a.estimate), lines: lines.map((l) => ({ ...l, title: title(l.target) })) };
+        const { request, decision } = queue.open({ agent: me, verb: 'lease', detail: `${a.minutes} min, ~${a.estimate} actions`, why: a.why, card });
+        offer(request, held);
+        const outcome = await decision;
+        if (outcome.decision !== 'yes' && outcome.decision !== 'always') notApproved(outcome, { agent: me, verb: 'lease', detail: request.detail, why: a.why });
+        const pick = outcome.args ?? { lines: lines.map((_, i) => i), minutes: a.minutes };
+        const kept = lines.filter((_, i) => pick.lines.includes(i));
+        for (const old of store.leases(who.id)) endLease(old, 'replaced');
+        const l = { id: request.id, agent: who.id, why: a.why, lines: kept, started: iso(now()), until: iso(now() + pick.minutes * 60_000), cap: card.cap, count: 0, failed: 0 };
+        store.putLease(l);
+        const said = kept.map((x) => lineText(x, title(x.target))).join('; ');
+        journal.append({ op: 'lease', agent: me, request: l.id, detail: `${pick.minutes} min, up to ${l.cap} actions: ${said}`, why: a.why, by: outcome.by });
+        return { text: `Autonomy for ${pick.minutes} min, until ${l.until}, up to ${l.cap} actions: ${said}. Anything else is asked as before. Say lease-end once done.`, data: { id: l.id, until: l.until, cap: l.cap, lines: kept } };
+    }
+    /* The live lease that covers a call, its count taken; null: asked as before. Its last action spends it. */
+    function leaseFor(agent, t, verb, a, tool) {
+        const [l] = store.leases(agent);
+        if (!l) return null;
+        if (now() >= Date.parse(l.until)) { endLease(l, 'time'); return null; }
+        if (!l.lines.some((x) => lineCovers(x, t, verb, a, tool))) return null;
+        const used = { ...l, count: l.count + 1 };
+        store.putLease(used);
+        if (used.count >= used.cap) endLease(used, 'cap');
+        return used;
+    }
+    /* Ended (time, cap, done, stopped, replaced, asleep): its summary journaled. */
+    function endLease(l, why, by) {
+        const gone = store.dropLease(l.id);
+        if (!gone) return null;
+        journal.append({ op: 'lease-end', agent: { id: gone.agent, name: nameOf(gone.agent) }, request: gone.id, detail: why, count: gone.count, failed: gone.failed, ms: now() - Date.parse(gone.started), by });
+        return gone;
+    }
+    /* A person's choice on its card: the lines kept (their indexes), a time no longer than asked. */
+    function leaseChoice(r, decision, args) {
+        if (decision !== 'yes') no('a choice goes with yes');
+        const lines = [...new Set(Array.isArray(args?.lines) ? args.lines : [])];
+        if (!lines.length || lines.some((i) => !Number.isInteger(i) || i < 0 || i >= r.card.lines.length)) no('keep at least one of its lines');
+        const minutes = args.minutes ?? r.card.minutes;
+        if (!Number.isInteger(minutes) || minutes < 1 || minutes > r.card.minutes) no(`a time from 1 to ${r.card.minutes} minutes`);
+        return { lines, minutes };
     }
 
     /* ---- a person's change, from the page ---- */
@@ -367,7 +439,14 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             case 'approvals': return queue.list(a.agent);
             case 'journal': return journal.read(a);
             case 'stops': return store.stops();
-            case 'state': return { agents: agents(), targets: person('targets', {}, who), approvals: queue.list(), jobs: conns.device?.jobs?.() ?? [], stops: store.stops(), journal: journal.read({ agent: a.agent, limit: a.limit ?? 50 }), timeout };
+            case 'leases': return store.leases(a.agent);
+            /* Stop, on its banner (by its id), or every lease of a conversation gone to sleep (by its agent). */
+            case 'lease-stop': {
+                const list = store.leases(a.agent).filter((l) => !a.id || l.id === oneLine(a.id, 100));
+                if (a.id && !list.length) no('this autonomy is no longer running');
+                return list.map((l) => endLease(l, a.why === 'asleep' ? 'asleep' : 'stopped', by));
+            }
+            case 'state': return { agents: agents(), targets: person('targets', {}, who), approvals: queue.list(), leases: store.leases(), jobs: conns.device?.jobs?.() ?? [], stops: store.stops(), journal: journal.read({ agent: a.agent, limit: a.limit ?? 50 }), timeout };
             case 'jobs': return conns.device?.jobs?.() ?? [];
             case 'job-file': { if (!conns.device) no('no device connector'); return conns.device.file(a.id); }
             case 'job-done': { if (!conns.device) no('no device connector'); const r = conns.device.finish(a.id, a.ok, a.text); changed({ jobs: a.id }); return r; }
@@ -540,6 +619,7 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
                     .finally(() => busy.delete(key));
             }
         }
+        for (const l of store.leases()) if (now() >= Date.parse(l.until)) endLease(l, 'time');
         queue.expire();
         return n;
     }
@@ -741,11 +821,18 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
         approvals: (agent) => queue.list(agent),
         /* Approved calls that wait for a person's browser (a device to flash). */
         jobs: () => conns.device?.jobs?.() ?? [],
-        decide: (id, decision, by = PERSON, word = '', args = undefined) => queue.decide(oneLine(id, 100), decision, byRef(by), word, args === undefined ? undefined : { args: editedArgs(oneLine(id, 100), decision, args) }),
+        decide(id, decision, by = PERSON, word = '', args = undefined) {
+            const r = queue.get(oneLine(id, 100));
+            const lease = r?.verb === 'lease';
+            if (lease && decision === 'always') no('an autonomy is accepted once: yes or no');
+            return queue.decide(oneLine(id, 100), decision, byRef(by), word, args === undefined ? undefined : { args: lease ? leaseChoice(r, decision, args) : editedArgs(oneLine(id, 100), decision, args) });
+        },
+        leases: (agent) => store.leases(agent),
         async stop(agent, by = PERSON) {
             const who = oneLine(agent, 100) || '*';
             store.stop(who);
             const ended = queue.stop(who, byRef(by));
+            for (const l of store.leases(who === '*' ? undefined : who)) endLease(l, 'stopped', byRef(by));
             for (const c of Object.values(conns)) { try { await c.close?.(who); } catch { /* still stopped */ } }
             journal.append({ op: 'stop', agent: { id: who, name: who === '*' ? 'everybody' : nameOf(who) }, by: byRef(by) });
             return { stopped: who, ended };

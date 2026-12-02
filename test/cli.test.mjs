@@ -95,7 +95,7 @@ test('help in two steps (29-11): the kinds first, then one kind\'s commands; eve
     /* Nothing lost: each command line of the full list is shown by one kind (serve aside: not an agent's). */
     const shown = new Set();
     for (const k of ['terminal', 'files', 'mail', 'calendar', 'contacts', 'browser', 'mcp']) for (const l of (await run(['help', k])).out.split('\n')) shown.add(l);
-    const missing = HELP.split('\n').filter((l) => l.startsWith('  tether ') && !/^  tether (serve|pending|notices|withdraw)\b/.test(l) && l.trim() !== 'tether' && !/^  tether +your targets/.test(l) && !shown.has(l));
+    const missing = HELP.split('\n').filter((l) => l.startsWith('  tether ') && !/^  tether (serve|pending|notices|withdraw|lease)\b/.test(l) && l.trim() !== 'tether' && !/^  tether +your targets/.test(l) && !shown.has(l));
     assert.deepEqual(missing, []);
 });
 

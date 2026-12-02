@@ -18,6 +18,9 @@ export const HELP = `${NAME}: act on the targets you were given (machines, folde
   ${NAME} pending                          your requests still waiting for a person to approve
   ${NAME} notices [--all]                  what happened later to what you did (a mail that came back...)
   ${NAME} withdraw ID [reason]             take back a waiting request (it can no longer be approved)
+  ${NAME} lease '{"why":"...","minutes":45,"estimate":120,"lines":[{"target":"T","actions":["mail.move"],"scope":"Invoices"}]}'
+                                          ask once for a while of autonomy (what it lists goes without asking)
+  ${NAME} lease-end                        say you are done: the autonomy ends
   ${NAME} run TARGET "command" [--timeout S]   run a command: its output and exit code
   ${NAME} open TARGET                      open a terminal
   ${NAME} read TARGET [--lines N]          read the terminal's screen
@@ -108,6 +111,7 @@ export function helpOf(topic) {
         `  ${NAME} pending             your requests still waiting for a person to approve`,
         `  ${NAME} notices [--all]     what happened later to what you did`,
         `  ${NAME} withdraw ID         take back a waiting request`,
+        `  ${NAME} lease '{json}'      ask once for a while of autonomy (${NAME} help all)`,
         '', 'By kind of target -- each one\'s commands: ' + `${NAME} help KIND`, '',
         ...KINDS.map(([k, d]) => `  ${k.padEnd(10)} ${d}`),
         '', `${NAME} help all: every command at once.`, ...tail].join('\n');
@@ -155,6 +159,8 @@ function readOne(argv) {
         case 'targets': return ['targets', {}];
         case 'pending': return ['pending', {}];
         case 'notices': return ['notices', { all: flags.all === true }];
+        case 'lease': { try { return ['lease', JSON.parse([target, ...rest].join(' '))]; } catch { return { refused: `${NAME} lease '{"why": "...", "minutes": 45, "estimate": 120, "lines": [{ "target": "T", "actions": ["mail.move"], "scope": "Invoices" }]}'` }; } }
+        case 'lease-end': return ['lease.end', {}];
         case 'withdraw': return target ? ['withdraw', { id: target, ...(flags.reason !== undefined ? { reason: flags.reason } : rest.length ? { reason: rest.join(' ') } : {}) }] : { refused: `${NAME} withdraw ID [reason]   (ID from "${NAME} pending")` };
         case 'run': return need(target && rest.length, 'run TARGET "command"') ?? ['terminal.run', { target, command: rest.join(' '), ...(flags.timeout !== undefined ? { timeout: Number(flags.timeout) } : {}), ...why }];
         case 'open': return need(target, 'open TARGET') ?? ['terminal.open', { target, ...why }];

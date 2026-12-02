@@ -24,6 +24,7 @@ import { createInterface } from 'node:readline';
 import { NAME, VERSION, FOLDER, ENV_DIR } from './name.mjs';
 import { TOOLS_FILE, splitMedia, saveMedia } from './external.mjs';
 import { reads } from './verbs.mjs';
+import { MINUTES_MAX } from './leases.mjs';
 
 export { VERSION, FOLDER };
 /* How long an ask waits for the keeper's answer. Most verbs answer in a second or
@@ -165,7 +166,7 @@ const TAB = { type: 'number', description: 'which granted tab (its id from brows
 const DELAY = { type: 'number', description: 'pause between the steps, in ms (0-2000); short, a little random, by default' };
 /* Each with its MCP annotations (11-11, MCP review): a tool that only reads says so (readOnlyHint), the others
    that they may change things and reach outside -- the spec's defaults, said plainly. The keeper still decides. */
-const annotationsOf = (name) => (name === 'withdraw' ? { readOnlyHint: false, destructiveHint: false, openWorldHint: false } : name === 'targets' || name === 'pending' || name === 'notices' || reads(name.replace('-', '.'))
+const annotationsOf = (name) => (name === 'withdraw' || name.startsWith('lease') ? { readOnlyHint: false, destructiveHint: false, openWorldHint: false } : name === 'targets' || name === 'pending' || name === 'notices' || reads(name.replace('-', '.'))
     ? { readOnlyHint: true, openWorldHint: false } : { readOnlyHint: false, destructiveHint: !/^(mail-send|mail-reply|mail-forward|calendar-create|contacts-create|files-write|terminal-open|terminal-type|browser-open|browser-click|browser-type|browser-key|browser-scroll|browser-drag|voicebox-)/.test(name), openWorldHint: true });
 const tool = (name, description, properties = {}, required = []) => ({ name, description, inputSchema: { type: 'object', properties, required }, annotations: annotationsOf(name) });
 /* Tool names use "-" where a verb has ".": terminal-run is terminal.run. */
@@ -174,6 +175,11 @@ export const TOOLS = [
     tool('pending', 'Your own requests still waiting for a person to approve (id, what, why). Use it to find one to withdraw.'),
     tool('notices', 'What happened LATER to what you did: a mail that came back undelivered (or is delayed), a scheduled mail that could not leave or left late, an invitee who declined your event. New ones are also put before the answer of your next call, once. all:true shows the last ones again, read or not.', { all: { type: 'boolean', description: 'the last 50, already seen too' } }),
     tool('withdraw','Take back one of your own waiting requests (its id from pending): it leaves the person\'s screen as "withdrawn by the AI" and can no longer be approved. For a request you sent by mistake or that became wrong before it was approved.', { id: S('the request id, from pending'), reason: S('a short why, shown to the person, optional') }, ['id']),
+    tool('lease', 'Ask a person ONCE for a while of autonomy, instead of one approval per action, when you have much to do: why, how long, about how many actions, and the list of what you will do -- each line one target, its actions (verbs like mail.move, or an MCP server\'s tool names) and a scope (a path, the first words of a command, a site, a mail folder, or the addresses and domains a mail may go to). Only what is listed goes without asking, never beyond your level; the rest is asked as before. It ends when its time is up, its actions are spent (the estimate and half again), or with lease-end.', {
+        why: WHY, minutes: { type: 'number', description: `how long, in minutes (${MINUTES_MAX} at most)` }, estimate: { type: 'number', description: 'about how many actions' },
+        lines: { type: 'array', items: { type: 'object', properties: { target: TARGET, actions: { type: 'array', items: { type: 'string' } }, scope: S('optional: a path, a command, a site, a mail folder, or addresses and domains') }, required: ['target', 'actions'] } },
+    }, ['why', 'minutes', 'estimate', 'lines']),
+    tool('lease-end', 'Say you are done: your autonomy ends now; what follows is asked as before.'),
     tool('terminal-open', 'Open a terminal on a target (a computer or a machine reached by SSH). On a machine it is ONE console shared with the person: they see what you type, and any key of theirs stops you.', { target: TARGET, why: WHY }, ['target']),
     tool('terminal-read', 'Read the screen of the terminal you opened on a target, from when you opened it. A password typed by the person shows as [hidden input]; the person may hide the console from you for a while.', { target: TARGET, lines: { type: 'number', description: 'how many lines back (40 by default)' } }, ['target']),
     tool('terminal-type', 'Type keys in the terminal you opened on a target (a person may have to approve; a destructive line always is). Never type a password: at a password prompt the person types it.', { target: TARGET, text: { type: 'string' }, enter: { type: 'boolean', description: 'press Enter after' }, why: WHY }, ['target', 'text']),

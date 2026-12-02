@@ -35,6 +35,9 @@ export const VERBS = Object.freeze({
     /* What happened later to what the agent did (a mail returned...): read in its own folder. */
     notices: { reads: true, kinds: null, needs: [] },
     withdraw: { reads: true, kinds: null, needs: ['id'] },
+    /* Autonomy for a while (leases.mjs): asked once of a person; ended by the agent when it is done. */
+    lease: { reads: true, kinds: null, needs: ['why', 'minutes', 'estimate', 'lines'] },
+    'lease.end': { reads: true, kinds: null, needs: [] },
     /* Opening a terminal changes nothing: on a machine it joins its one shared console (console.mjs), which an
        agent at watch reads too. Typing in it acts. */
     'terminal.open': { reads: true, kinds: SHELLS, needs: [] },
@@ -336,6 +339,8 @@ export function check(verb, a = {}) {
             break;
         }
         case 'withdraw': str('id', 100); str('reason', 300); break;
+        case 'lease': num('minutes'); num('estimate'); if (Array.isArray(a.lines)) out.lines = a.lines.slice(0, 50); break;
+        case 'lease.end': break;
         case 'notices': if (a.all === true || a.all === 'true') out.all = true; break;
         case 'calendar.list': str('from', 64); str('to', 64); str('category', 200); str('calendar', 1024); break;
         case 'calendar.category-add': str('name', 200); str('color', 40); break;

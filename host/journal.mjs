@@ -14,7 +14,7 @@
 import { appendFileSync, mkdirSync, lstatSync, openSync, readSync, closeSync, renameSync, existsSync, constants } from 'node:fs';
 import { join } from 'node:path';
 
-export const FIELDS = Object.freeze(['op', 'agent', 'target', 'verb', 'detail', 'why', 'decision', 'because', 'by', 'word', 'ok', 'error', 'size', 'exit', 'ms', 'rule', 'level', 'request', 'kind', 'ref', 'tool', 'class', 'edited', 'risk']);
+export const FIELDS = Object.freeze(['op', 'agent', 'target', 'verb', 'detail', 'why', 'decision', 'because', 'by', 'word', 'ok', 'error', 'size', 'exit', 'ms', 'rule', 'level', 'request', 'kind', 'ref', 'tool', 'class', 'edited', 'risk', 'count', 'failed']);
 export const DETAIL_MAX = 2000;
 export const HIDDEN = '[secret]';
 /* READ FROM ITS END (18-11: the page asked for the newest lines every 2.5 s and the whole journal was read each
