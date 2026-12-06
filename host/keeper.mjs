@@ -124,7 +124,10 @@ const runFor = (verb, a) => (verb === 'terminal.run' && Number(a.timeout) > 0 ? 
 /* What a late notice is: mail.bounced, mail.delayed, mail.later-failed... */
 const NOTICE_KIND = /^[a-z][a-z0-9.-]{0,40}$/;
 
-export function keeper(dir, { sides = () => [], ask, notify, secrets = async () => { throw new Refused('no secret store was given'); }, connectors = {}, local = false, timeout = TIMEOUT_MS, now = () => Date.now() } = {}) {
+/* "To reconnect" is told to its AIs only once it holds a while (06-12): at a server's start a token can be refused
+   for a moment (the owner saw OS-Slack said "to reconnect" at each update, while it was connected). */
+export const RECONNECT_CONFIRM_MS = 90_000;
+export function keeper(dir, { sides = () => [], ask, notify, secrets = async () => { throw new Refused('no secret store was given'); }, connectors = {}, local = false, timeout = TIMEOUT_MS, now = () => Date.now(), reconnectConfirmMs = RECONNECT_CONFIRM_MS } = {}) {
     const store = openStore(dir, { now });
     const known = new Set();                         // every secret value handed to a connector
     const journal = openJournal(dir, { now, secrets: () => known });
@@ -753,10 +756,20 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
         const before = t.catalog?.needs;
         try { store.setCatalog(id, { error: msg, needs: what }); } catch { return; }
         if (before === what || what !== 'reconnect') return;
-        for (const agent of Object.keys(t.grants ?? {})) {
-            try { notice({ agent, target: { id: t.id, title: t.title }, kind: 'mcp.reconnect', text: `${t.title} needs its owner to reconnect: its tools wait until then` }); } catch { /* told on its next call */ }
-        }
+        const tell = () => {
+            const now2 = store.target(id);
+            if (!now2 || now2.catalog?.needs !== 'reconnect') return;   /* fine again meanwhile: nothing to say */
+            for (const agent of Object.keys(now2.grants ?? {})) {
+                try { notice({ agent, target: { id: now2.id, title: now2.title }, kind: 'mcp.reconnect', text: `${now2.title} needs its owner to reconnect: its tools wait until then` }); } catch { /* told on its next call */ }
+            }
+        };
+        if (!(reconnectConfirmMs > 0)) { tell(); return; }
+        if (confirming.has(id)) return;
+        /* listed again once after a while; told only if it still wants its owner */
+        confirming.set(id, setTimeout(() => { confirming.delete(id); void refresh(id).catch(() => {}).finally(tell); }, reconnectConfirmMs));
+        confirming.get(id).unref?.();
     }
+    const confirming = new Map();
     /* Each agent's external tools, in its folder (tools.json): written when they change. The agent's
        MCP server reads it and tells the agent; a call is checked here again, whatever the file says. */
     let toolsGen = 0; let toolsSeen = -1;
@@ -848,7 +861,7 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
         notice,
         connectors: conns,
         /* Every connector taken down: terminals, running commands. */
-        async close() { clearInterval(ticker); queue.stop('*'); for (const c of Object.values(conns)) { try { await (c.shutdown ?? c.close)?.call(c, '*'); } catch { /* down anyway */ } } },
+        async close() { clearInterval(ticker); for (const c of confirming.values()) clearTimeout(c); confirming.clear(); queue.stop('*'); for (const c of Object.values(conns)) { try { await (c.shutdown ?? c.close)?.call(c, '*'); } catch { /* down anyway */ } } },
     };
     return api;
 }

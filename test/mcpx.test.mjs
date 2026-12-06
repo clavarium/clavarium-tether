@@ -518,6 +518,7 @@ test('a token refused: one fresh token, tried again once; signed out: to reconne
             return handed;
         },
         connectors: { mcp: mcp({ callMs: 300, listen: false }), ssh: null },
+        reconnectConfirmMs: 0,
     });
     try {
         const added = await k.act('mcp-add', { name: 'Chat', url: s.url, secret: 'CHAT_TOK', allowHttp: true }, ME);
@@ -549,6 +550,37 @@ test('a token refused: one fresh token, tried again once; signed out: to reconne
         await k.refresh('chat');
         assert.equal(k.store.target('chat').catalog.needs, undefined);
         assert.equal(k.store.target('chat').catalog.error, undefined);
+    } finally { await k.close(); await s.close(); }
+});
+
+test('"to reconnect" told to its AIs only if it holds: refused a moment (a start), fine when listed again -- nothing said (06-12)', async () => {
+    let good = 'tok-1'; let handed = 'tok-1'; let canRefresh = true;
+    const s = await fakeServer({ key: () => good, challenge: 'Bearer error="invalid_token", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource"' });
+    const dir = tmp();
+    const k = keeper(tmp(), {
+        sides: () => [{ dir, who: BOT }],
+        secrets: async (name, opts) => { if (opts?.fresh) { if (!canRefresh) throw Object.assign(new Error('signed out'), { reconnect: true }); handed = good; } return handed; },
+        connectors: { mcp: mcp({ callMs: 300, listen: false }), ssh: null },
+        reconnectConfirmMs: 150,
+    });
+    const told = () => { try { return readFileSync(join(dir, 'notices.jsonl'), 'utf8').trim().split('\n').filter(Boolean).length; } catch { return 0; } };
+    try {
+        assert.equal((await k.act('mcp-add', { name: 'Chat', url: s.url, secret: 'CHAT_TOK', allowHttp: true }, ME)).ok, true);
+        await k.act('level', { target: 'chat', agent: BOT.id, level: 'free' }, ME);
+        /* a moment: refused, then fine again before the confirmation */
+        canRefresh = false; good = 'tok-x';
+        await k.refresh('chat').catch(() => {});
+        assert.equal(k.store.target('chat').catalog.needs, 'reconnect');
+        good = 'tok-1'; canRefresh = true;
+        await new Promise((r) => setTimeout(r, 600));
+        assert.equal(k.store.target('chat').catalog.needs, undefined, 'listed again fine');
+        assert.equal(told(), 0, 'its AI told nothing');
+        /* for good: told once, after the confirmation */
+        canRefresh = false; good = 'tok-y';
+        await k.refresh('chat').catch(() => {});
+        assert.equal(told(), 0, 'not at once');
+        await new Promise((r) => setTimeout(r, 600));
+        assert.equal(told(), 1, 'told once it held');
     } finally { await k.close(); await s.close(); }
 });
 
