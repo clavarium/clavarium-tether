@@ -656,16 +656,37 @@ test('shared calendars (29-11): calendar.calendars lists the account\'s calendar
     assert.ok(m.calls.some((c) => c.url.includes('/me/calendars/BBB%3D/events/m1')));
 });
 
-test('calendar.list (CalDAV) keeps the window: dates of a series sent whole are left out, its first part stays (29-11)', async () => {
+test('calendar.list (CalDAV) keeps the window: dates of a series sent whole are left out; the series shows its own dates in it, not its first part (29-11, #514)', async () => {
     const ics = (uid, lines) => `BEGIN:VEVENT\r\nUID:${uid}\r\n${lines}\r\nEND:VEVENT`;
     const data = `BEGIN:VCALENDAR\r\n${ics('s1', 'SUMMARY:Weekly\r\nDTSTART:20260915T100000Z\r\nRRULE:FREQ=WEEKLY')}\r\n${ics('s1', 'SUMMARY:Moved once\r\nRECURRENCE-ID:20261117T100000Z\r\nDTSTART:20261117T100000Z')}\r\n${ics('s1', 'SUMMARY:This week\r\nRECURRENCE-ID:20261201T100000Z\r\nDTSTART:20261201T100000Z')}\r\nEND:VCALENDAR`;
     const ms = `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:response><D:href>/caldav/v2/me%40example.com/events/s1.ics</D:href><D:propstat><D:prop><C:calendar-data>${data.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</C:calendar-data></D:prop></D:propstat></D:response></D:multistatus>`;
     const s = server();
     const f = async (url, o = {}) => (o.method === 'REPORT' ? xml(ms) : s.fetch(url, o));
-    const r = await calendar({ fetch: f }).run('calendar.list', G, { from: '2026-11-29', to: '2026-12-07' }, ctx());
+    const r = await calendar({ fetch: f }).run('calendar.list', G, { from: '2026-11-29', to: '2026-12-08' }, ctx());
     assert.match(r.text, /This week/);
-    assert.match(r.text, /Weekly/, 'the series itself stays');
+    assert.match(r.text, /2026-12-08 11:00 — Weekly/, 'the series\' date of the window (10:00 UTC, read in Paris)');
+    assert.doesNotMatch(r.text, /2026-09-15|2026-12-01 11:00 — Weekly/, 'not its first part, nor the date changed on its own');
     assert.doesNotMatch(r.text, /Moved once/, 'a date of another week: out');
+});
+
+test('calendar.list (CalDAV, Google): a daily series sent unexpanded shows every day of the window; a one-off event is not called a series (#514)', async () => {
+    const VTZ = 'BEGIN:VTIMEZONE\r\nTZID:Europe/Paris\r\nBEGIN:DAYLIGHT\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nDTSTART:19700329T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\nBEGIN:STANDARD\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nDTSTART:19701025T030000\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\nEND:VTIMEZONE';
+    const cal = (...b) => `BEGIN:VCALENDAR\r\nPRODID:-//Google Inc//Google Calendar 70.9054//EN\r\nVERSION:2.0\r\n${VTZ}\r\n${b.join('\r\n')}\r\nEND:VCALENDAR`;
+    const ev = (lines) => `BEGIN:VEVENT\r\n${lines.join('\r\n')}\r\nEND:VEVENT`;
+    const nurse = cal(
+        ev(['DTSTART;TZID=Europe/Paris:20261128T100000', 'DTEND;TZID=Europe/Paris:20261128T110000', 'RRULE:FREQ=DAILY', 'EXDATE;TZID=Europe/Paris:20261212T100000', 'UID:n1@example.com', 'SUMMARY:maud infirmère']),
+        ev(['DTSTART;TZID=Europe/Paris:20261210T120000', 'DTEND;TZID=Europe/Paris:20261210T130000', 'RECURRENCE-ID;TZID=Europe/Paris:20261210T100000', 'UID:n1@example.com', 'SUMMARY:maud infirmère']));
+    const once = cal(ev(['DTSTART;TZID=Europe/Paris:20261208T113000', 'DTEND;TZID=Europe/Paris:20261208T120000', 'UID:o1@example.com', 'SUMMARY:Livraison DPD']));
+    const row = (href, data) => `<D:response><D:href>${href}</D:href><D:propstat><D:prop><C:calendar-data>${data.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</C:calendar-data></D:prop></D:propstat></D:response>`;
+    const ms = `<?xml version="1.0"?><D:multistatus xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">${row('/caldav/v2/me%40example.com/events/n1%40google.com.ics', nurse)}${row('/caldav/v2/me%40example.com/events/o1%40google.com.ics', once)}</D:multistatus>`;
+    const s = server();
+    const f = async (url, o = {}) => (o.method === 'REPORT' ? xml(ms) : s.fetch(url, o));
+    const r = await calendar({ fetch: f }).run('calendar.list', G, { from: '2026-12-08', to: '2026-12-14' }, ctx());
+    const days = [...r.text.matchAll(/^ {2}(\S+ \S+) — maud infirmère/gm)].map((m) => m[1]);
+    assert.deepEqual(days, ['2026-12-08 10:00', '2026-12-09 10:00', '2026-12-10 12:00', '2026-12-11 10:00', '2026-12-13 10:00', '2026-12-14 10:00'], r.text);
+    assert.doesNotMatch(r.text, /2026-11-28/, 'the series\' first day is not this week\'s');
+    assert.match(r.text, /n1%40google\.com\.ics {2}\(repeats: this id is the WHOLE series\)/, 'each date: the id is still the whole series');
+    assert.match(r.text, /o1%40google\.com\.ics\n {2}2026-12-08 11:30 — Livraison DPD/, 'a one-off event: no "repeats" (its time zone\'s RRULE is not a series)');
 });
 
 test('writing in a shared calendar (29-11): Google CalDAV in its own folder, Microsoft in its own events; a read-only one says so; who made an event, when Google says', async () => {

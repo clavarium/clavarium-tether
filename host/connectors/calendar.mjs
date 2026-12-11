@@ -25,6 +25,7 @@ import { no, Refused } from '../../server/verbs.mjs';
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { refreshAccess, thunderbird, PROVIDERS } from '../oauth.mjs';
+import { expandSeries } from '../recur.mjs';
 import { discover, ALL, responses, props, prop, setProps, eventOf, newEvent, newUid, escapeText, unescapeText, timeLine, stamp, localToUtc, TZ as DAV_TZ } from '../dav.mjs';
 
 /* An invitation's text, at most, in a list's data (200 events). */
@@ -289,6 +290,14 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
             const data = r.value('calendar-data');
             if (!data) continue;
             if (!expand) { out.push({ href: r.href, etag: r.value('getetag'), text: data }); continue; }
+            /* A series sent unexpanded (Google, #514): its dates in the window, made here. */
+            const dates = expandSeries(data, { fromDay: String(from).slice(0, 10), toDay: String(to).slice(0, 10) });
+            if (dates) {
+                for (const d of dates) { const ev = eventOf(d.block); if (ev.summary || d.start) out.push({ href: r.href, ...ev, start: d.start, end: d.end, series: true }); }
+                continue;
+            }
+            /* A series: an RRULE or a RECURRENCE-ID in an event -- not the RRULE of a time zone's clock changes (#514). */
+            const isSeries = [...data.matchAll(/BEGIN:VEVENT[\s\S]*?END:VEVENT/gi)].some((m) => /^(RRULE|RECURRENCE-ID)/im.test(m[0]));
             for (const piece of data.split(/BEGIN:VEVENT/i).slice(1)) {
                 const ev = eventOf(`BEGIN:VEVENT${piece.split(/END:VEVENT/i)[0]}END:VEVENT`);
                 /* Inside the window only (29-11): a server that does not expand (Google, a series with dates changed on
@@ -297,7 +306,7 @@ export function calendar({ fetch: fetchImpl = globalThis.fetch } = {}) {
                 const day = String(ev.start ?? '').slice(0, 10); const endDay = String(ev.end || ev.start || '').slice(0, 10);
                 /* A series' own first part (RRULE) stays: its repeats may fall in the window even if it starts before. */
                 if (!/^RRULE/im.test(piece) && /^\d{4}-\d{2}-\d{2}$/.test(day) && (endDay < String(from).slice(0, 10) || day > String(to).slice(0, 10))) continue;
-                if (ev.summary || ev.start) out.push({ href: r.href, ...ev, series: /RECURRENCE-ID/i.test(piece) || /^RRULE/im.test(data) });
+                if (ev.summary || ev.start) out.push({ href: r.href, ...ev, series: isSeries });
             }
         }
         return out;
