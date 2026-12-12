@@ -140,6 +140,12 @@ are left for a later version.
       --graph-drive <drive-id> --graph-token-env GRAPH_TOKEN \
       --graph-root /Shared --graph-title "Team drive"
 
+**Google Drive.** A `gdrive` target reaches My Drive, or a shared drive by its
+`drive` id, with an optional `root`. Paths are resolved to Drive's ids; a Google
+Doc, Sheet or Slides is read as text (CSV for a Sheet) and never overwritten;
+delete moves to the Drive bin. It takes a bearer token the host keeps fresh, as
+above.
+
 `--webdav-pass-env` and `--graph-token-env` name an environment variable; the
 secret is never passed on the command line, written to the store or journalled.
 Both targets start at level Propose.
@@ -202,7 +208,8 @@ See [docs/protocol.md](docs/protocol.md). One dependency, `ssh2` (the SSH
 connector); Node 22 or later; tmux for the local connector's terminals.
 
 **Status:** first version (0.1), not yet published. The `local`, `ssh`,
-`webdav` (Nextcloud/WebDAV) and `graph` (SharePoint/OneDrive) connectors are
+`webdav` (Nextcloud/WebDAV), `graph` (SharePoint/OneDrive) and `gdrive` (Google
+Drive) connectors are
 built. A `screen` slot is ready for a host to plug an engine into (see docs).
 The `computer` and `browser` connectors come next.
 **Status:** first version (0.1), not yet published. The `local`, `ssh` and

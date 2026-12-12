@@ -53,6 +53,7 @@ import { local as localConnector } from './connectors/local.mjs';
 import { ssh as sshConnector } from './connectors/ssh.mjs';
 import { webdav as webdavConnector } from './connectors/webdav.mjs';
 import { graph as graphConnector } from './connectors/graph.mjs';
+import { gdrive as gdriveConnector } from './connectors/gdrive.mjs';
 import { mail as mailConnector } from './connectors/mail.mjs';
 import { calendar as calendarConnector } from './connectors/calendar.mjs';
 import { contacts as contactsConnector } from './connectors/contacts.mjs';
@@ -142,10 +143,12 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
     if (!('ssh' in conns)) conns.ssh = sshConnector();
     /* The online-folder connectors are wired in by default too: each is a plain
        HTTPS client that holds nothing until a target asks it to connect (webdav
-       holds nothing at all; graph caches only a token it fetched). A host that
-       does not want one passes `connectors: { webdav: null }` / `{ graph: null }`. */
+       holds nothing at all; graph caches only a token it fetched; gdrive only folder
+       ids). A host that does not want one passes `connectors: { webdav: null }` /
+       `{ graph: null }` / `{ gdrive: null }`. */
     if (!('webdav' in conns)) conns.webdav = webdavConnector();
     if (!('graph' in conns)) conns.graph = graphConnector();
+    if (!('gdrive' in conns)) conns.gdrive = gdriveConnector();
     /* The mail connector, wired in by default: an IMAP client that holds nothing
        until a target asks it to connect, and caches only a token it minted from the
        stored refresh token. A host that does not want it passes `{ mail: null }`. */
