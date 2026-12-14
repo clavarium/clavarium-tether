@@ -18,6 +18,8 @@ SSH, browser tabs, an online folder. On each, the agent has a level:
     tether files web read ~/site/index.html
     tether open web; tether type web "top" --enter; tether read web
 
+Each command says how it is used: `tether mail send --help` (or `tether help mail send`).
+
 A call that waits shows the person the exact command and the agent's one
 line why: **Accept**, **Refuse**, or **Always** (a rule from the command,
 and it is not asked again). Not answered in time, it is refused.

@@ -3,316 +3,389 @@
  * asks through the same folder as the MCP server (server/mcp.mjs), and prints
  * the keeper's answer. `serve` IS a keeper: the targets, their approvals and
  * their page, for use without an application.
+ *
+ *   tether KIND VERB --help: that command's help, the same text as its MCP tool (server/help.mjs, VERBS)
  */
-import { realpathSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { realpathSync, readFileSync, writeFileSync, mkdirSync, openSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { ask, findFolder, notices, sayNotices, failed, externalTools } from '../server/mcp.mjs';
 import { splitMedia, saveMedia } from '../server/external.mjs';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { NAME, VERSION, FOLDER, ENV_DIR } from '../server/name.mjs';
+import { VERBS, KINDS, KIND_ALIASES, DIGEST } from '../server/help.mjs';
 
-export const HELP = `${NAME}: act on the targets you were given (machines, folders, browsers, mailboxes, calendars, address books).
-
-  ${NAME}                                  your targets, your level on each, its rules
-  ${NAME} pending                          your requests still waiting for a person to approve
-  ${NAME} notices [--all]                  what happened later to what you did (a mail that came back...)
-  ${NAME} withdraw ID [reason]             take back a waiting request (it can no longer be approved)
-  ${NAME} lease '{"why":"...","minutes":45,"estimate":120,"lines":[{"target":"T","actions":["mail.move"],"scope":"Invoices"}]}'
-                                          ask once for a while of autonomy (what it lists goes without asking)
-  ${NAME} lease-end                        say you are done: the autonomy ends
-  ${NAME} run TARGET "command" [--timeout S]   run a command: its output and exit code
-  ${NAME} open TARGET                      open a terminal
-  ${NAME} read TARGET [--lines N]          read the terminal's screen
-  ${NAME} type TARGET "keys" [--enter]     type in the terminal
-  ${NAME} files TARGET list [PATH]
-  ${NAME} files TARGET read PATH
-  ${NAME} files TARGET search "text" [--in PATH]
-  ${NAME} files TARGET write PATH --text "..." | --from LOCAL_FILE
-  ${NAME} files TARGET move FROM TO
-  ${NAME} files TARGET delete PATH
-  ${NAME} mcp TARGET                       the tools of an MCP server you were given
-  ${NAME} mcp TARGET TOOL ['{"arg": 1}']   call one, its arguments as JSON (asked of a person when your right says so)
-  ${NAME} browser TARGET tabs               the tabs a person granted you
-  ${NAME} browser TARGET open URL [--tab N]  open a URL (a granted tab, or a new one)
-  ${NAME} browser TARGET shot [--tab N]      a screenshot of a granted tab
-  ${NAME} browser TARGET html [--tab N] [--selector S] [--readable]
-  ${NAME} browser TARGET console [--tab N] [--lines N]
-  ${NAME} browser TARGET eval "script" [--tab N]
-  ${NAME} browser TARGET click [SELECTOR | --x N --y N] [--tab N]
-  ${NAME} browser TARGET type "text" [--selector S] [--fast] [--tab N]
-  ${NAME} browser TARGET key KEY [--selector S] [--tab N]
-  ${NAME} browser TARGET scroll [--dx N] [--dy N] [--selector S] [--tab N]
-  ${NAME} browser TARGET drag FROM TO [--tab N]
-  ${NAME} browser TARGET upload SELECTOR FILE [--name N] [--tab N]   a file of yours into a file input
-  ${NAME} mail TARGET list [--mailbox NAME] [--since DATE] [--before DATE]   recent messages (default: last 30 days)
-  ${NAME} mail TARGET read UID [--mailbox NAME]        one message in full
-  ${NAME} mail TARGET source UID [--mailbox NAME]      the raw source (every header, both bodies)
-  ${NAME} mail TARGET open REF                          a mail by its ref (mail:TARGET/MESSAGE-ID), wherever it is now
-  ${NAME} mail TARGET attachment UID NAME|N            download one attachment (base64)
-  ${NAME} mail TARGET search "text" [--mailbox NAME]
-  ${NAME} mail TARGET move UID MAILBOX [--from FOLDER] move a message to a folder (from the one it was listed in)
-  ${NAME} mail TARGET flag UID read|unread|flagged|unflagged [--mailbox NAME]
-  ${NAME} mail TARGET delete UID                       delete a message (to Trash / Deleted Items)
-  ${NAME} mail TARGET send --to "a@b,c@d" --subject "..." --body "..." [--cc "..."] [--attach FILE ...]   (--attach repeats, or --attach A,B)
-  ${NAME} calendar TARGET calendars                       the account's calendars: its main one and those shared with you, each with its id
-  ${NAME} calendar TARGET list [--from DATE] [--to DATE] [--calendar ID]   events in a window (default: from now on; the main calendar unless --calendar)
-  ${NAME} calendar TARGET read ID [--calendar ID]      (--calendar ID also on create, update, delete, attach, detach: a shared calendar your account may write)
-  ${NAME} calendar TARGET freebusy "a@b,c@d" [--from DATE] [--to DATE]   when others are busy (where the calendar shares it)
-  ${NAME} calendar TARGET create --title "..." --start ISO --end ISO [--where "..."] [--notes "..."] [--with "a@b,c@d"] [--category "Internal"]
-  ${NAME} calendar TARGET update EVENT_ID [--title] [--start] [--end] [--where] [--notes] [--with] [--category NAME|none]
-  ${NAME} calendar TARGET categories                      the mailbox's categories (name, colour on Microsoft; labels in use elsewhere)
-  ${NAME} calendar TARGET category add "Internal" --color blue        create a category with a colour (Microsoft)
-  ${NAME} calendar TARGET category rename "Old" --to "New" [--color C] | category delete "Name"
-  ${NAME} calendar TARGET list --category "Travel"        only the events of one category
-  ${NAME} calendar TARGET attach EVENT_ID FILE [--share]   join a file to an event; --share if a participant is external
-  ${NAME} calendar TARGET detach EVENT_ID NAME|N           remove an attachment from an event
-  ${NAME} calendar TARGET delete EVENT_ID                  delete an event
-  ${NAME} calendar TARGET respond EVENT_ID accept|decline|tentative   answer an invitation
-  ${NAME} contacts TARGET list                          name, emails, phones
-  ${NAME} contacts TARGET search "name"                 contacts matching a name
-  ${NAME} contacts TARGET read ID
-  ${NAME} contacts TARGET create --name "..." [--email "..."] [--phone "..."]
-  ${NAME} contacts TARGET update ID [--name "..."] [--email "..."] [--phone "..."] [--type work|home|mobile]
-  ${NAME} contacts TARGET delete ID
-  ${NAME} contacts TARGET attach CONTACT_ID FILE           set a contact's photo
-  ${NAME} serve [--store DIR] [--port N] [--side FOLDER=NAME] [--local FOLDER[=TITLE]]
-                                       keep targets yourself, with their page (no application)
-
-Add --why "one short line" when you act: a person may read it before deciding.
-Depending on your level a person approves first; the command waits for them.
-Exit: 0 done, 1 refused, 2 no folder, 3 nobody keeps the targets, 4 not answered in time, 64 not understood.
-The folder used is --dir FOLDER, else $${ENV_DIR}, else the nearest ${FOLDER} folder from here up.
-${NAME} ${VERSION}`;
+/* ---- THE HELP: from one text per verb (server/help.mjs, VERBS), the same as its MCP tool's ---- */
+const PAD = 40;
+const line = (usage, what) => (usage.length < PAD ? `  ${usage.padEnd(PAD)}${what}` : `  ${usage}\n  ${''.padEnd(PAD)}${what}`);
+const shown = (v) => [...v.usage.slice(0, -1).map((u) => `  ${u}`), line(v.usage.at(-1), v.short), ...(v.notes ?? []).map((n) => `  ${''.padEnd(PAD)}${n}`)].join('\n');
+const GROUPS = ['general', 'terminal', 'files', 'mcp', 'browser', 'mail', 'calendar', 'contacts', 'serve'];
+const ofKind = (kind) => Object.values(VERBS).filter((v) => v.kind === kind);
+const TAIL = [
+    `Each command has its own help, which never acts: ${NAME} KIND VERB --help (${NAME} mail send --help), or ${NAME} help KIND VERB. ${NAME} --version: which ${NAME}.`,
+    '--why: one line for the person; any verb (read before deciding where a person approves).',
+    'Depending on your level a person approves first; the command waits for them.',
+    `A list (--to, --cc, --bcc, --with, --attach, --category, --keep): commas, or the option again. --name=value is the same as --name value.`,
+    'An option a command does not know is refused, nothing done. A word that starts with --, or a command with options of its own: in quotes, or after --.',
+    '--to and --from mean what each command\'s help says: recipients (mail send, forward), a window\'s end and start (calendar list, freebusy), a new name (category rename), a local file (files write --from), the folder a mail is in (mail move --from).',
+    'Exit: 0 done, 1 refused, 2 no folder, 3 nobody keeps the targets, 4 not answered in time, 64 not understood.',
+    `The folder used is --dir FOLDER, else $${ENV_DIR}, else the nearest ${FOLDER} folder from here up.`,
+    `${NAME} ${VERSION}`,
+];
+const HEAD = `${NAME}: act on the targets you were given (machines, folders, browsers, mailboxes, calendars, address books).`;
+export const HELP = [HEAD, '', ...GROUPS.map((k) => ofKind(k).map(shown).join('\n')), '', ...TAIL].join('\n');
 
 /* THE HELP IN TWO STEPS (29-11, the operator: "too many commands at once"): `--help` names the kinds of
-   targets, each with what it does; `help KIND` (or `KIND --help`) gives that kind's commands. `help all`: the
-   whole list, as before. Built from HELP itself, so the two never disagree. */
-const TERMINAL = new Set(['run', 'open', 'read', 'type']);
-const KINDS = [
-    ['terminal', 'a machine: run a command, open a terminal, read its screen, type in it'],
-    ['files', 'an online folder: list, read, search, write, move, delete files'],
-    ['mail', 'a mailbox: list, read, search, move, flag, delete, send'],
-    ['calendar', 'a calendar: its calendars (shared ones too), events, invitations, categories'],
-    ['contacts', 'an address book: list, search, read, create, update, delete'],
-    ['browser', 'a browser tab a person granted: open, read, screenshot, click, type'],
-    ['mcp', 'an external MCP server: its tools, call one'],
-];
-const lines = HELP.split('\n');
-const commandLines = lines.filter((l) => l.startsWith(`  ${NAME} `));
-const kindOf = (l) => { const w = l.slice(NAME.length + 3).split(/\s+/)[0]; return TERMINAL.has(w) ? 'terminal' : w; };
-const tail = lines.slice(lines.findIndex((l) => l.startsWith('Add --why')));
-export function helpOf(topic) {
+   targets, each with what it does; `help KIND` (or `KIND --help`) gives that kind's commands; `KIND VERB
+   --help` (or `help KIND VERB`) one command's, with its whole text. `help all`: the whole list. */
+export function helpOf(topic, ...more) {
     if (topic === 'all') return HELP;
-    const kind = topic === 'agenda' ? 'calendar' : topic === 'machine' ? 'terminal' : topic;
-    if (kind && KINDS.some(([k]) => k === kind)) return [`${NAME} ${kind}:`, '', ...commandLines.filter((l) => kindOf(l) === kind), '', ...tail].join('\n');
-    return [lines[0], '',
-        `  ${NAME}                     your targets, your level on each, its rules`,
-        `  ${NAME} pending             your requests still waiting for a person to approve`,
-        `  ${NAME} notices [--all]     what happened later to what you did`,
-        `  ${NAME} withdraw ID         take back a waiting request`,
-        `  ${NAME} lease '{json}'      ask once for a while of autonomy (${NAME} help all)`,
-        '', 'By kind of target -- each one\'s commands: ' + `${NAME} help KIND`, '',
+    const found = topic === undefined ? null : helpTarget([topic, ...more]);
+    if (found?.op) return verbHelp(found.op);
+    if (found?.kind) return [`${NAME} ${found.kind}:`, '', ...ofKind(found.kind).map(shown), '', ...TAIL].join('\n');
+    return [HEAD, '',
+        ...ofKind('general').map((v) => `  ${v.usage[0].startsWith(`${NAME} lease '`) ? `${NAME} lease '{json}'` : v.usage[0]}`.padEnd(PAD - 8) + v.short),
+        '', `By kind of target -- each one's commands: ${NAME} help KIND`, '',
         ...KINDS.map(([k, d]) => `  ${k.padEnd(10)} ${d}`),
-        '', `${NAME} help all: every command at once.`, ...tail].join('\n');
+        '', `${NAME} help all: every command at once.`, ...TAIL.filter((l) => !/^(A list|--to and --from|Depending)/.test(l))].join('\n');
+}
+/* One command's help: its usage lines, then the same text its MCP tool gives. */
+export function verbHelp(op) {
+    const v = VERBS[op];
+    const why = v.options['--why'] && op !== 'withdraw' ? ['--why "one short line": why you do it, read by the person before deciding.'] : [];
+    return `${v.usage.join('\n')}\n${v.also ? `${v.also}\n` : ''}${[...(v.notes ?? []), ...why].map((n) => `${n}\n`).join('')}\n${v.text}\n${v.kind && !['general', 'serve'].includes(v.kind) ? `\nThe other ${v.kind} commands: ${NAME} help ${v.kind}.\n` : ''}`;
 }
 
-const FILE_VERBS = ['list', 'read', 'search', 'write', 'move', 'delete'];
-const BROWSER_VERBS = ['tabs', 'open', 'shot', 'html', 'console', 'eval', 'click', 'type', 'key', 'scroll', 'drag', 'upload'];
-const MAIL_VERBS = ['list', 'read', 'source', 'open', 'attachment', 'search', 'move', 'flag', 'delete', 'send', 'reply', 'forward'];
-const CAL_VERBS = ['calendars', 'list', 'read', 'freebusy', 'create', 'update', 'attach', 'detach', 'delete', 'respond', 'categories', 'category'];
-const CONTACT_VERBS = ['list', 'search', 'read', 'create', 'update', 'delete', 'attach'];
+/* ---- THE WORDS OF A COMMAND LINE ----
+   Its words name the verb: tether [KIND] TARGET VERB ... (a machine: tether run TARGET). Options by name,
+   only those the verb takes (server/help.mjs, VERBS: options), --name=value also. A value option is given
+   once; a list option ('list') may come again, each kept. Anything else that looks like an option is
+   refused: until 0.1.3, "tether mail box send ... --bogus 1" sent the mail and said nothing, and
+   "--mailbox X" on a move was dropped. After --, all is words. A word that starts with one dash (ls -la)
+   stays a word, as it always did. --why is taken by every verb. */
+const OPTION = /^--[A-Za-z][A-Za-z0-9-]*(=|$)/;
+/* The nearest of some words, within `most` edits (none for a word of 3 letters or less, beyond one edit). */
+const closest = (word, list, most = 2) => {
+    let best; let at = Infinity;
+    for (const k of list) { const d = near(word, k); if (d < at) { at = d; best = k; } }
+    return at <= (String(word).length > 3 ? most : 1) ? best : undefined;
+};
+const near = (a, b) => { const d = Array.from({ length: b.length + 1 }, (_, j) => j); for (let i = 1; i <= a.length; i++) { let prev = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const keep = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = keep; } } return d[b.length]; };
+/* Every option's kind, whatever the verb (a test checks no option is a flag here and a value there): to tell
+   the words from the options' values before the verb is known. */
+export const OPTION_KINDS = {};
+for (const v of Object.values(VERBS)) for (const [o, k] of Object.entries(v.options ?? {})) OPTION_KINDS[o] = k === 'flag' ? 'flag' : 'value';
+function plainOf(argv, unknownTakesValue = false) {
+    const plain = [];
+    for (let i = 0; i < argv.length; i++) {
+        const w = argv[i];
+        if (w === '--') { plain.push(...argv.slice(i + 1)); break; }
+        if (!OPTION.test(w)) { plain.push(w); continue; }
+        if (!w.includes('=') && (OPTION_KINDS[w] === 'value' || (!OPTION_KINDS[w] && unknownTakesValue && argv[i + 1] !== undefined && !OPTION.test(argv[i + 1])))) i++;
+    }
+    return plain;
+}
+const GENERAL = { targets: 'targets', pending: 'pending', notices: 'notices', withdraw: 'withdraw', lease: 'lease', 'lease-end': 'lease.end' };
+const TERMINAL = { run: 'terminal.run', open: 'terminal.open', read: 'terminal.read', type: 'terminal.type' };
+const OF_TARGET = ['files', 'browser', 'mail', 'calendar', 'contacts'];
+const subsOf = (kind) => [...new Set(Object.keys(VERBS).filter((k) => k.startsWith(`${kind}.`) && VERBS[k].usage).map((k) => k.slice(kind.length + 1).replace(/^category-.*/, 'category')))];
+const CATEGORY = ['add', 'rename', 'delete'];
+/* How a verb is said, in a message: "mail send", "run", "lease-end"; plain "tether" for the targets. */
+const saidOf = (op) => (op === 'targets' ? '' : op === 'lease.end' ? 'lease-end' : op.startsWith('terminal.') ? op.slice(9) : op.replace('.', ' ').replace('category-', 'category '));
+const usageOf = (op) => `Usage: ${VERBS[op].usage.join(', or ')}. More: ${NAME}${saidOf(op) ? ` ${saidOf(op)}` : ''} --help.`;
+
+/* The verb its words name: { op, target, rest } (rest: the words after it), or { refused }. */
+function opOf(plain) {
+    const [w0, w1, w2, ...more] = plain;
+    if (w0 === undefined) return { op: 'targets', rest: [] };
+    if (Object.hasOwn(GENERAL, w0)) return { op: GENERAL[w0], rest: plain.slice(1) };
+    if (Object.hasOwn(TERMINAL, w0)) return { op: TERMINAL[w0], target: w1, rest: plain.slice(2) };
+    /* tether terminal TARGET run: the order of every other kind (rule 7), tether run TARGET kept. */
+    if (w0 === 'terminal') return w1 && Object.hasOwn(TERMINAL, w2 ?? '') ? { op: TERMINAL[w2], target: w1, rest: more } : { refused: `${NAME} terminal TARGET run|open|read|type ...  (or ${NAME} run TARGET "command")` };
+    if (w0 === 'mcp') return !w1 ? { refused: `${NAME} mcp TARGET [TOOL ['{"arg": 1}']]` } : w2 === undefined ? { op: 'mcp.tools', target: w1, rest: [] } : { op: 'mcp.call', target: w1, rest: plain.slice(2) };
+    if (w0 === 'serve') return { op: 'serve', rest: plain.slice(1) };
+    if (OF_TARGET.includes(w0)) {
+        const subs = subsOf(w0);
+        if (!w1 || !subs.includes(w2)) {
+            const guess = w2 === undefined ? undefined : closest(w2, subs);
+            return { refused: `${NAME} ${w0} TARGET ${subs.join('|')} ...${guess ? ` Did you mean ${guess}?` : ''}` };
+        }
+        if (w2 === 'category') return CATEGORY.includes(more[0]) ? { op: `calendar.category-${more[0]}`, target: w1, rest: more.slice(1) } : { refused: 'calendar TARGET category add|rename|delete ...' };
+        return { op: `${w0}.${w2}`, target: w1, rest: more };
+    }
+    const all = [...Object.keys(GENERAL), ...Object.keys(TERMINAL), 'terminal', 'mcp', 'serve', 'help', ...OF_TARGET];
+    const guess = closest(w0, all);
+    return { refused: `Unknown: ${w0}.${guess ? ` Did you mean ${guess}?` : ''} Run "${NAME} --help".` };
+}
+
+/* The options of one verb: { flags, plain } or a refusal (thrown). */
+function optionsOf(op, argv) {
+    const v = VERBS[op];
+    /* --why on EVERY verb (13-12, the coordinator: agents pass it by habit): used where a person approves, ignored on a read. */
+    const known = op === 'serve' ? v.options : { ...v.options, '--why': 'value' };
+    const flags = {}; const plain = [];
+    for (let i = 0; i < argv.length; i++) {
+        const w = argv[i];
+        if (w === '--') { plain.push(...argv.slice(i + 1)); break; }
+        if (!OPTION.test(w)) { plain.push(w); continue; }
+        const eq = w.indexOf('=');
+        const [name, inline] = eq > 0 ? [w.slice(0, eq), w.slice(eq + 1)] : [w, undefined];
+        const kind = Object.hasOwn(known, name) ? known[name] : undefined;
+        const who = saidOf(op) ? `${NAME} ${saidOf(op)}` : `${NAME} alone`;
+        if (!kind) {
+            const text = v.max === Infinity && op !== 'withdraw' && op !== 'lease' ? ' A text or a command with options of its own: in quotes, or after --.' : '';
+            if (v.elsewhere?.[name]) throw new Error(`${who} does not know ${name}: ${v.elsewhere[name]}.`);
+            const guess = closest(name, Object.keys(known));
+            const knows = Object.keys(known).length ? `it knows ${Object.keys(known).join(', ')}` : 'it takes no option';
+            throw new Error(`${who} does not know ${name}${guess ? `; did you mean ${guess}?` : ` (${knows}).`}${text}`);
+        }
+        const key = name.slice(2);
+        if (kind === 'flag') { if (inline !== undefined) throw new Error(`${name} takes no value.`); flags[key] = true; continue; }
+        const value = inline ?? argv[++i];
+        if (value === undefined) throw new Error(`${name} needs a value.`);
+        if (kind === 'list') { (flags[key] ??= []).push(value); continue; }
+        if (Object.hasOwn(flags, key)) throw new Error(`${name} is given twice.`);
+        flags[key] = value;
+    }
+    return { flags, plain };
+}
+
 const baseName = (p) => String(p).split('/').pop();
 const readB64 = (p) => { try { return readFileSync(p).toString('base64'); } catch { return null; } };
+/* A list option: its values, each split at its commas (--attach A,B --attach C). */
+const items = (list) => list.flatMap((x) => String(x).split(',')).map((x) => x.trim()).filter(Boolean);
+/* A list given as text to the keeper (--to, --cc, --bcc, --with, --keep): one value as it was written, several joined. */
+const joined = (list) => (list === undefined ? undefined : list.length === 1 ? list[0] : items(list).join(','));
 
 /* A command line, read: [verb, args] or { refused }. For `files write`, a --from
    local file is read by run(); other verbs keep --from as a plain value. */
-/* --calendar ID on every calendar verb that takes one (29-11): another calendar of the account. */
-const CAL_TAKES = new Set(['calendar.list', 'calendar.read', 'calendar.create', 'calendar.update', 'calendar.delete', 'calendar.attach', 'calendar.detach']);
 export function read(argv) {
-    const got = readOne(argv);
-    if (!Array.isArray(got) || !CAL_TAKES.has(got[0]) || got[1].calendar !== undefined) return got;
-    const i = argv.indexOf('--calendar');
-    return i >= 0 && argv[i + 1] !== undefined ? [got[0], { ...got[1], calendar: argv[i + 1] }] : got;
-}
-function readOne(argv) {
-    const flags = {}; const words = [];
-    for (let i = 0; i < argv.length; i++) {
-        const a = argv[i];
-        if (a === '--enter') { flags.enter = true; continue; }
-        if (a === '--readable') { flags.readable = true; continue; }
-        if (a === '--fast') { flags.fast = true; continue; }
-        if (a === '--share') { flags.share = true; continue; }
-        if (a === '--all') { flags.all = true; continue; }
-        if (a === '--draft') { flags.draft = true; continue; }
-        if (a === '--no-signature') { flags.signature = false; continue; }
-        /* --attach may be given several times, and each value may list files with commas. */
-        if (a === '--attach') { if (argv[i + 1] === undefined) return { refused: '--attach needs a file' }; (flags.attach ??= []).push(...String(argv[++i]).split(',').map((x) => x.trim()).filter(Boolean)); continue; }
-        if (a === '--category') { if (argv[i + 1] === undefined) return { refused: '--category needs a name (or none)' }; (flags.category ??= []).push(...String(argv[++i]).split(',').map((x) => x.trim()).filter(Boolean)); continue; }
-        if (a.startsWith('--')) { if (argv[i + 1] === undefined) return { refused: `${a} needs a value` }; flags[a.slice(2)] = argv[++i]; continue; }
-        words.push(a);
+    /* An option it does not know: whether a word after it is its value is not known -- both ways tried, so
+       that the refusal names the option (tether --bogus 1 mail box list). */
+    let found = opOf(plainOf(argv));
+    if (found.refused) { const other = opOf(plainOf(argv, true)); if (!other.refused) found = other; }
+    if (found.refused) return found;
+    let flags, plain;
+    try { ({ flags, plain } = optionsOf(found.op, argv)); } catch (error) { return { refused: `${error.message} ${usageOf(found.op)}` }; }
+    const { op, target, rest } = opOf(plain);
+    if (VERBS[op].max !== Infinity && rest.length > VERBS[op].max) {
+        return { refused: `${NAME} ${saidOf(op) || 'alone'} takes ${VERBS[op].max ? `${VERBS[op].max} word${VERBS[op].max > 1 ? 's' : ''} after ${op.includes('.') && !op.startsWith('lease') ? 'its target' : 'it'}` : 'nothing more'}, not "${rest.join(' ')}" (a text with spaces: in quotes). ${usageOf(op)}` };
     }
-    const [verb = 'targets', target, ...rest] = words;
+    for (const [a, b] of [['since', 'from'], ['until', 'to'], ['reason', 'why']]) {
+        if (flags[a] !== undefined && flags[b] !== undefined) return { refused: `--${a} and --${b} are the same here: give one. ${usageOf(op)}` };
+    }
+    return build(op, target, rest, flags);
+}
+
+function build(op, target, p, flags) {
     const why = flags.why !== undefined ? { why: flags.why } : {};
     const need = (ok, usage) => (ok ? null : { refused: `${NAME} ${usage}` });
-    switch (verb) {
+    const opt = (k, as = k) => (flags[k] !== undefined ? { [as]: flags[k] } : {});
+    const num = (k) => (flags[k] !== undefined ? { [k]: Number(flags[k]) } : {});
+    const list = (k, as = k) => (flags[k] !== undefined ? { [as]: joined(flags[k]) } : {});
+    const cal = opt('calendar');
+    switch (op) {
         case 'targets': return ['targets', {}];
         case 'pending': return ['pending', {}];
         case 'notices': return ['notices', { all: flags.all === true }];
-        case 'lease': { try { return ['lease', JSON.parse([target, ...rest].join(' '))]; } catch { return { refused: `${NAME} lease '{"why": "...", "minutes": 45, "estimate": 120, "lines": [{ "target": "T", "actions": ["mail.move"], "scope": "Invoices" }]}'` }; } }
-        case 'lease-end': return ['lease.end', {}];
-        case 'withdraw': return target ? ['withdraw', { id: target, ...(flags.reason !== undefined ? { reason: flags.reason } : rest.length ? { reason: rest.join(' ') } : {}) }] : { refused: `${NAME} withdraw ID [reason]   (ID from "${NAME} pending")` };
-        case 'run': return need(target && rest.length, 'run TARGET "command"') ?? ['terminal.run', { target, command: rest.join(' '), ...(flags.timeout !== undefined ? { timeout: Number(flags.timeout) } : {}), ...why }];
-        case 'open': return need(target, 'open TARGET') ?? ['terminal.open', { target, ...why }];
-        case 'read': return need(target, 'read TARGET') ?? ['terminal.read', { target, ...(flags.lines !== undefined ? { lines: Number(flags.lines) } : {}) }];
-        case 'type': return need(target && rest.length, 'type TARGET "keys"') ?? ['terminal.type', { target, text: rest.join(' '), enter: !!flags.enter, ...why }];
+        case 'lease': { try { return ['lease', JSON.parse(p.join(' '))]; } catch { return { refused: `${NAME} lease '{"why": "...", "minutes": 45, "estimate": 120, "lines": [{ "target": "T", "actions": ["mail.move"], "scope": "Invoices" }]}'` }; } }
+        case 'lease.end': return ['lease.end', {}];
+        case 'withdraw': {
+            /* The reason: the words after the ID, or --reason (or --why, its other name): once. */
+            const reason = flags.reason ?? flags.why;
+            if (!p[0]) return { refused: `${NAME} withdraw ID [reason]   (ID from "${NAME} pending")` };
+            if (reason !== undefined && p.length > 1) return { refused: `give the reason once: after the ID, or --reason. ${usageOf(op)}` };
+            return ['withdraw', { id: p[0], ...(reason !== undefined ? { reason } : p.length > 1 ? { reason: p.slice(1).join(' ') } : {}) }];
+        }
+        case 'serve': return ['serve', {}];
+        case 'terminal.run': return need(target && p.length, 'run TARGET "command"') ?? ['terminal.run', { target, command: p.join(' '), ...num('timeout'), ...why }];
+        case 'terminal.open': return need(target, 'open TARGET') ?? ['terminal.open', { target, ...why }];
+        case 'terminal.read': return need(target, 'read TARGET') ?? ['terminal.read', { target, ...num('lines') }];
+        case 'terminal.type': return need(target && p.length, 'type TARGET "keys"') ?? ['terminal.type', { target, text: p.join(' '), enter: !!flags.enter, ...why }];
         /* AN EXTERNAL MCP SERVER, BY COMMAND (11-11): for an agent without MCP tools of its own (OpenCode...):
            its tools listed (from the folder, as the MCP server reads them), or one called -- the same mcp.call,
            checked by the keeper against the same rights. */
-        case 'mcp': {
-            if (!target) return { refused: `${NAME} mcp TARGET [TOOL ['{"arg": 1}']]` };
-            if (!rest.length) return ['mcp.tools', { target }];
+        case 'mcp.tools': return ['mcp.tools', { target }];
+        case 'mcp.call': {
             let args = {};
-            if (rest[1] !== undefined) { try { args = JSON.parse(rest.slice(1).join(' ')); } catch { return { refused: `${NAME} mcp ${target} ${rest[0]}: its arguments are one JSON object, '{"name": "value"}'` }; } }
-            if (!args || typeof args !== 'object' || Array.isArray(args)) return { refused: `${NAME} mcp ${target} ${rest[0]}: its arguments are one JSON object` };
-            return ['mcp.call', { target, tool: rest[0], arguments: args, ...why }];
+            if (p[1] !== undefined) { try { args = JSON.parse(p.slice(1).join(' ')); } catch { return { refused: `${NAME} mcp ${target} ${p[0]}: its arguments are one JSON object, '{"name": "value"}'` }; } }
+            if (!args || typeof args !== 'object' || Array.isArray(args)) return { refused: `${NAME} mcp ${target} ${p[0]}: its arguments are one JSON object` };
+            return ['mcp.call', { target, tool: p[0], arguments: args, ...why }];
         }
-        case 'files': {
-            const [what, ...p] = rest;
-            if (!target || !FILE_VERBS.includes(what)) return { refused: `${NAME} files TARGET ${FILE_VERBS.join('|')} ...` };
-            switch (what) {
-                case 'list': return ['files.list', { target, path: p[0] ?? '.' }];
-                case 'read': return need(p[0], 'files TARGET read PATH') ?? ['files.read', { target, path: p[0] }];
-                case 'search': return need(p.length, 'files TARGET search "text"') ?? ['files.search', { target, text: p.join(' '), path: flags.in ?? '.' }];
-                case 'write':
-                    if (!p[0] || (flags.text === undefined) === (flags.from === undefined)) return { refused: `${NAME} files TARGET write PATH --text "..." | --from LOCAL_FILE` };
-                    return ['files.write', { target, path: p[0], ...(flags.text !== undefined ? { text: flags.text } : { from: flags.from }), ...why }];
-                case 'move': return need(p.length === 2, 'files TARGET move FROM TO') ?? ['files.move', { target, from: p[0], to: p[1], ...why }];
-                default: return need(p[0], 'files TARGET delete PATH') ?? ['files.delete', { target, path: p[0], ...why }];
+        case 'files.list': return ['files.list', { target, path: p[0] ?? '.' }];
+        case 'files.read': return need(p[0], 'files TARGET read PATH') ?? ['files.read', { target, path: p[0] }];
+        case 'files.search': return need(p.length, 'files TARGET search "text"') ?? ['files.search', { target, text: p.join(' '), path: flags.in ?? '.' }];
+        case 'files.write':
+            if (!p[0] || (flags.text === undefined) === (flags.from === undefined)) return { refused: `${NAME} files TARGET write PATH --text "..." | --from LOCAL_FILE` };
+            return ['files.write', { target, path: p[0], ...(flags.text !== undefined ? { text: flags.text } : { from: flags.from }), ...why }];
+        case 'files.move': return need(p.length === 2, 'files TARGET move FROM TO') ?? ['files.move', { target, from: p[0], to: p[1], ...why }];
+        case 'files.delete': return need(p[0], 'files TARGET delete PATH') ?? ['files.delete', { target, path: p[0], ...why }];
+    }
+    if (op.startsWith('browser.')) {
+        const tab = flags.tab !== undefined ? { tab: Number(flags.tab) } : {};
+        const sel = opt('selector');
+        const pace = flags.delay !== undefined ? { delay: Number(flags.delay) } : {};
+        switch (op) {
+            case 'browser.tabs': return ['browser.tabs', { target }];
+            case 'browser.open': return need(p[0], 'browser TARGET open URL') ?? ['browser.open', { target, url: p[0], ...tab, ...why }];
+            case 'browser.shot': return ['browser.shot', { target, ...tab }];
+            case 'browser.html': return ['browser.html', { target, ...tab, ...sel, ...(flags.readable ? { readable: true } : {}) }];
+            case 'browser.console': return ['browser.console', { target, ...tab, ...num('lines') }];
+            case 'browser.eval': return need(p.length, 'browser TARGET eval "script"') ?? ['browser.eval', { target, script: p.join(' '), ...tab, ...why }];
+            case 'browser.click':
+                if (p[0] && flags.selector !== undefined) return { refused: `give the selector once: after click, or --selector. ${usageOf(op)}` };
+                return ['browser.click', { target, ...tab, ...(p[0] ? { selector: p[0] } : sel), ...num('x'), ...num('y'), ...opt('button'), ...pace, ...why }];
+            case 'browser.type': return need(p.length, 'browser TARGET type "text"') ?? ['browser.type', { target, text: p.join(' '), ...tab, ...sel, ...(flags.fast ? { fast: true } : {}), ...pace, ...why }];
+            case 'browser.key': return need(p[0], 'browser TARGET key KEY') ?? ['browser.key', { target, key: p[0], ...tab, ...sel, ...pace, ...why }];
+            case 'browser.scroll': return ['browser.scroll', { target, ...tab, ...sel, ...num('dx'), ...num('dy'), ...pace, ...why }];
+            case 'browser.upload': {
+                if (p.length !== 2) return need(false, 'browser TARGET upload SELECTOR FILE');
+                const b64 = readB64(p[1]);
+                if (b64 === null) return { refused: `cannot read ${p[1]}` };
+                return ['browser.upload', { target, selector: p[0], file: b64, name: flags.name ?? baseName(p[1]), ...opt('mime'), ...tab, ...why }];
             }
+            default: return need(p.length === 2, 'browser TARGET drag FROM TO') ?? ['browser.drag', { target, from: p[0], to: p[1], ...tab, ...pace, ...why }];
         }
-        case 'browser': {
-            const [what, ...p] = rest;
-            if (!target || !BROWSER_VERBS.includes(what)) return { refused: `${NAME} browser TARGET ${BROWSER_VERBS.join('|')} ...` };
-            const tab = flags.tab !== undefined ? { tab: Number(flags.tab) } : {};
-            const sel = flags.selector !== undefined ? { selector: flags.selector } : {};
-            const pace = flags.delay !== undefined ? { delay: Number(flags.delay) } : {};
-            switch (what) {
-                case 'tabs': return ['browser.tabs', { target }];
-                case 'open': return need(p[0], 'browser TARGET open URL') ?? ['browser.open', { target, url: p[0], ...tab, ...why }];
-                case 'shot': return ['browser.shot', { target, ...tab }];
-                case 'html': return ['browser.html', { target, ...tab, ...sel, ...(flags.readable ? { readable: true } : {}) }];
-                case 'console': return ['browser.console', { target, ...tab, ...(flags.lines !== undefined ? { lines: Number(flags.lines) } : {}) }];
-                case 'eval': return need(p.length, 'browser TARGET eval "script"') ?? ['browser.eval', { target, script: p.join(' '), ...tab, ...why }];
-                case 'click': return ['browser.click', { target, ...tab, ...(p[0] ? { selector: p[0] } : sel), ...(flags.x !== undefined ? { x: Number(flags.x) } : {}), ...(flags.y !== undefined ? { y: Number(flags.y) } : {}), ...(flags.button ? { button: flags.button } : {}), ...pace, ...why }];
-                case 'type': return need(p.length, 'browser TARGET type "text"') ?? ['browser.type', { target, text: p.join(' '), ...tab, ...sel, ...(flags.fast ? { fast: true } : {}), ...pace, ...why }];
-                case 'key': return need(p[0], 'browser TARGET key KEY') ?? ['browser.key', { target, key: p[0], ...tab, ...sel, ...pace, ...why }];
-                case 'scroll': return ['browser.scroll', { target, ...tab, ...sel, ...(flags.dx !== undefined ? { dx: Number(flags.dx) } : {}), ...(flags.dy !== undefined ? { dy: Number(flags.dy) } : {}), ...pace, ...why }];
-                case 'upload': {
-                    if (p.length !== 2) return need(false, 'browser TARGET upload SELECTOR FILE');
-                    const b64 = readB64(p[1]);
-                    if (b64 === null) return { refused: `cannot read ${p[1]}` };
-                    return ['browser.upload', { target, selector: p[0], file: b64, name: flags.name ?? baseName(p[1]), ...tab, ...why }];
-                }
-                default: return need(p.length === 2, 'browser TARGET drag FROM TO') ?? ['browser.drag', { target, from: p[0], to: p[1], ...tab, ...pace, ...why }];
-            }
+    }
+    if (op.startsWith('mail.')) {
+        const box = opt('mailbox');
+        switch (op) {
+            case 'mail.list': return ['mail.list', { target, ...box, ...opt('since'), ...opt('before') }];
+            case 'mail.read': return need(p[0], 'mail TARGET read UID [--mailbox NAME]') ?? ['mail.read', { target, uid: p[0], ...box }];
+            case 'mail.source': return need(p[0], 'mail TARGET source UID [--mailbox NAME]') ?? ['mail.source', { target, uid: p[0], ...box }];
+            case 'mail.open': return need(p[0], 'mail TARGET open REF') ?? ['mail.open', { target, ref: p[0] }];
+            case 'mail.attachment': return need(p.length >= 2, 'mail TARGET attachment UID NAME|N [--mailbox NAME] [--out DIR]') ?? ['mail.attachment', { target, uid: p[0], which: p.slice(1).join(' '), ...box, ...opt('out') }];
+            case 'mail.search': return need(p.length, 'mail TARGET search "text" [--mailbox NAME]') ?? ['mail.search', { target, text: p.join(' '), ...box }];
+            case 'mail.move': return need(p.length === 2, 'mail TARGET move UID MAILBOX [--from FOLDER]') ?? ['mail.move', { target, uid: p[0], mailbox: p[1], ...opt('from'), ...why }];
+            case 'mail.flag': return need(p.length === 2, 'mail TARGET flag UID FLAG [--mailbox NAME]') ?? ['mail.flag', { target, uid: p[0], flag: p[1], ...box, ...why }];
+            case 'mail.delete': return need(p[0], 'mail TARGET delete UID') ?? ['mail.delete', { target, uid: p[0], ...box, ...why }];
         }
-        case 'mail': {
-            const [what, ...p] = rest;
-            if (!target || !MAIL_VERBS.includes(what)) return { refused: `${NAME} mail TARGET ${MAIL_VERBS.join('|')} ...` };
-            const box = flags.mailbox !== undefined ? { mailbox: flags.mailbox } : {};
-            switch (what) {
-                case 'list': return ['mail.list', { target, ...box, ...(flags.since !== undefined ? { since: flags.since } : {}), ...(flags.before !== undefined ? { before: flags.before } : {}) }];
-                case 'read': return need(p[0], 'mail TARGET read UID [--mailbox NAME]') ?? ['mail.read', { target, uid: p[0], ...box }];
-                case 'source': return need(p[0], 'mail TARGET source UID [--mailbox NAME]') ?? ['mail.source', { target, uid: p[0], ...box }];
-                case 'open': return need(p[0], 'mail TARGET open REF') ?? ['mail.open', { target, ref: p[0] }];
-                case 'attachment': return need(p.length >= 2, 'mail TARGET attachment UID NAME|N [--mailbox NAME] [--out DIR]') ?? ['mail.attachment', { target, uid: p[0], which: p.slice(1).join(' '), ...box, ...(flags.out !== undefined ? { out: flags.out } : {}) }];
-                case 'search': return need(p.length, 'mail TARGET search "text" [--mailbox NAME]') ?? ['mail.search', { target, text: p.join(' '), ...box }];
-                case 'move': return need(p.length === 2, 'mail TARGET move UID MAILBOX [--from FOLDER]') ?? ['mail.move', { target, uid: p[0], mailbox: p[1], ...(flags.from !== undefined ? { from: flags.from } : {}), ...why }];
-                case 'flag': return need(p.length === 2, 'mail TARGET flag UID FLAG [--mailbox NAME]') ?? ['mail.flag', { target, uid: p[0], flag: p[1], ...box, ...why }];
-                case 'delete': return need(p[0], 'mail TARGET delete UID') ?? ['mail.delete', { target, uid: p[0], ...box, ...why }];
-                default: {
-                    const usage = { send: 'mail TARGET send --to "a@b" --subject "..." --body "..."', reply: 'mail TARGET reply UID --body "..." [--all]', forward: 'mail TARGET forward UID --to "a@b" [--body "..."] [--keep all|none|NAMES]' }[what];
-                    const bad = what === 'send' ? need(flags.to !== undefined && flags.subject !== undefined && flags.body !== undefined, usage)
-                        : what === 'reply' ? need(p[0] && flags.body !== undefined, usage) : need(p[0] && flags.to !== undefined, usage);
-                    if (bad) return { refused: `${bad.refused} [--cc "..."] [--bcc "..."] [--format text] [--draft | --at 2026-11-02T08:30] [--no-signature] [--attach FILE]` };
-                    let att = {};
-                    if (flags.attach !== undefined) {
-                        const files = [];
-                        for (const path of flags.attach) { const b = readB64(path); if (b === null) return { refused: `cannot read the file to attach: ${path}` }; files.push({ name: baseName(path), bytes: b }); }
-                        att = { attachments: files };
-                    }
-                    const opt = (k) => (flags[k] !== undefined ? { [k]: flags[k] } : {});
-                    const common = { ...opt('cc'), ...opt('bcc'), ...opt('format'), ...opt('draft'), ...opt('at'), ...opt('signature'), ...att, ...why };
-                    if (what === 'reply') return ['mail.reply', { target, uid: p[0], body: flags.body, ...box, ...opt('all'), ...common }];
-                    if (what === 'forward') return ['mail.forward', { target, uid: p[0], to: flags.to, ...opt('body'), ...opt('keep'), ...box, ...common }];
-                    return ['mail.send', { target, to: flags.to, subject: flags.subject, body: flags.body, ...common }];
-                }
-            }
+        const usage = { 'mail.send': 'mail TARGET send --to "a@b" --subject "..." --body "..."', 'mail.reply': 'mail TARGET reply UID --body "..." [--all]', 'mail.forward': 'mail TARGET forward UID --to "a@b" [--body "..."] [--keep all|none|NAMES]' }[op];
+        const bad = op === 'mail.send' ? need(flags.to !== undefined && flags.subject !== undefined && flags.body !== undefined, usage)
+            : op === 'mail.reply' ? need(p[0] && flags.body !== undefined, usage) : need(p[0] && flags.to !== undefined, usage);
+        if (bad) return { refused: `${bad.refused} [--cc "..."] [--bcc "..."] [--format text] [--draft | --at 2026-11-02T08:30] [--no-signature] [--attach FILE]` };
+        let att = {};
+        if (flags.attach !== undefined) {
+            const files = [];
+            for (const path of items(flags.attach)) { const b = readB64(path); if (b === null) return { refused: `cannot read the file to attach: ${path}` }; files.push({ name: baseName(path), bytes: b }); }
+            att = { attachments: files };
         }
-        case 'calendar': {
-            const [what, ...p] = rest;
-            if (!target || !CAL_VERBS.includes(what)) return { refused: `${NAME} calendar TARGET ${CAL_VERBS.join('|')} ...` };
-            /* --category is repeatable (an event may wear several); "--category none" clears them. */
-            const catArr = flags.category ? (flags.category.length === 1 && flags.category[0].toLowerCase() === 'none' ? [] : flags.category) : undefined;
-            switch (what) {
-                case 'categories': return ['calendar.categories', { target }];
-                /* The account's calendars: its main one and those shared with it (29-11); --calendar ID reads one. */
-                case 'calendars': return ['calendar.calendars', { target }];
-                case 'category': {
-                    const [action, ...nameParts] = p;
-                    const name = nameParts.join(' ');
-                    if (action === 'add') return name ? ['calendar.category-add', { target, name, ...(flags.color !== undefined ? { color: flags.color } : {}), ...why }] : { refused: 'calendar TARGET category add "Name" --color COLOUR' };
-                    if (action === 'rename') return name ? ['calendar.category-rename', { target, name, ...(flags.to !== undefined ? { to: flags.to } : {}), ...(flags.color !== undefined ? { color: flags.color } : {}), ...why }] : { refused: 'calendar TARGET category rename "Old" --to "New" [--color COLOUR]' };
-                    if (action === 'delete') return name ? ['calendar.category-delete', { target, name, ...why }] : { refused: 'calendar TARGET category delete "Name"' };
-                    return { refused: 'calendar TARGET category add|rename|delete ...' };
-                }
-                case 'list': return ['calendar.list', { target, ...(flags.from !== undefined ? { from: flags.from } : {}), ...(flags.to !== undefined ? { to: flags.to } : {}), ...(catArr && catArr.length ? { category: catArr[0] } : {}), ...(flags.calendar !== undefined ? { calendar: flags.calendar } : {}) }];
-                case 'read': return need(p[0], 'calendar TARGET read ID') ?? ['calendar.read', { target, id: p[0], ...(flags.calendar !== undefined ? { calendar: flags.calendar } : {}) }];
-                case 'freebusy': return need(p[0], 'calendar TARGET freebusy "a@b,c@d" [--from DATE] [--to DATE]') ?? ['calendar.freebusy', { target, who: p.join(','), ...(flags.from !== undefined ? { from: flags.from } : {}), ...(flags.to !== undefined ? { to: flags.to } : {}) }];
-                case 'attach': {
-                    if (p.length < 2) return { refused: 'calendar TARGET attach EVENT_ID FILE' };
-                    const b = readB64(p[1]); if (b === null) return { refused: `cannot read the file to attach: ${p[1]}` };
-                    return ['calendar.attach', { target, id: p[0], attach: b, attachName: flags['attach-name'] || baseName(p[1]), ...(flags.share !== undefined ? { share: true } : {}), ...why }];
-                }
-                case 'detach': return need(p.length >= 2, 'calendar TARGET detach EVENT_ID NAME|N') ?? ['calendar.detach', { target, id: p[0], which: p.slice(1).join(' '), ...why }];
-                case 'delete': return need(p[0], 'calendar TARGET delete EVENT_ID') ?? ['calendar.delete', { target, id: p[0], ...why }];
-                case 'respond': return need(p.length >= 2, 'calendar TARGET respond EVENT_ID accept|decline|tentative [--comment "..."]') ?? ['calendar.respond', { target, id: p[0], answer: p[1], ...(flags.comment !== undefined ? { comment: flags.comment } : {}), ...why }];
-                case 'update': return need(p[0], 'calendar TARGET update EVENT_ID [--title] [--start] [--end] [--where] [--notes] [--with] [--category NAME|none] [--online teams|none]') ?? ['calendar.update', { target, id: p[0], ...(flags.title !== undefined ? { title: flags.title } : {}), ...(flags.start !== undefined ? { start: flags.start } : {}), ...(flags.end !== undefined ? { end: flags.end } : {}), ...(flags.where !== undefined ? { where: flags.where } : {}), ...(flags.notes !== undefined ? { notes: flags.notes } : {}), ...(flags.with !== undefined ? { with: flags.with } : {}), ...(catArr !== undefined ? { categories: catArr } : {}), ...(flags.online !== undefined ? { online: flags.online } : {}), ...why }];
-                default: return need(flags.title !== undefined && flags.start !== undefined && flags.end !== undefined, 'calendar TARGET create --title "..." --start ISO --end ISO [--where "..."] [--notes "..."] [--with "a@b,c@d"] [--category NAME] [--online teams|none]') ?? ['calendar.create', { target, title: flags.title, start: flags.start, end: flags.end, ...(flags.where !== undefined ? { where: flags.where } : {}), ...(flags.notes !== undefined ? { notes: flags.notes } : {}), ...(flags.with !== undefined ? { with: flags.with } : {}), ...(catArr && catArr.length ? { categories: catArr } : {}), ...(flags.online !== undefined ? { online: flags.online } : {}), ...why }];
-            }
-        }
-        case 'contacts': {
-            const [what, ...p] = rest;
-            if (!target || !CONTACT_VERBS.includes(what)) return { refused: `${NAME} contacts TARGET ${CONTACT_VERBS.join('|')} ...` };
-            if (what === 'list') return ['contacts.list', { target }];
-            if (what === 'search') return need(p.length, 'contacts TARGET search "name"') ?? ['contacts.search', { target, text: p.join(' ') }];
-            if (what === 'create') return need(flags.name !== undefined || flags.email !== undefined, 'contacts TARGET create --name "..." [--email "..."] [--phone "..."]') ?? ['contacts.create', { target, ...(flags.name !== undefined ? { name: flags.name } : {}), ...(flags.email !== undefined ? { email: flags.email } : {}), ...(flags.phone !== undefined ? { phone: flags.phone } : {}), ...why }];
-            if (what === 'update') return need(p[0], 'contacts TARGET update ID [--name "..."] [--email "..."] [--phone "..."] [--type work|home|mobile]') ?? ['contacts.update', { target, id: p[0], ...(flags.name !== undefined ? { name: flags.name } : {}), ...(flags.email !== undefined ? { email: flags.email } : {}), ...(flags.phone !== undefined ? { phone: flags.phone } : {}), ...(flags.type !== undefined ? { type: flags.type } : {}), ...why }];
-            if (what === 'delete') return need(p[0], 'contacts TARGET delete ID') ?? ['contacts.delete', { target, id: p[0], ...why }];
-            if (what === 'attach') {
-                if (p.length < 2) return { refused: 'contacts TARGET attach CONTACT_ID FILE (a photo)' };
+        const common = { ...list('cc'), ...list('bcc'), ...opt('format'), ...opt('draft'), ...opt('at'), ...(flags['no-signature'] ? { signature: false } : {}), ...att, ...why };
+        if (op === 'mail.reply') return ['mail.reply', { target, uid: p[0], body: flags.body, ...box, ...opt('all'), ...common }];
+        if (op === 'mail.forward') return ['mail.forward', { target, uid: p[0], to: joined(flags.to), ...opt('body'), ...list('keep'), ...box, ...common }];
+        return ['mail.send', { target, to: joined(flags.to), subject: flags.subject, body: flags.body, ...common }];
+    }
+    if (op.startsWith('calendar.')) {
+        /* --category is repeatable (an event may wear several); "--category none" clears them. */
+        const cats = flags.category ? items(flags.category) : undefined;
+        const catArr = cats ? (cats.length === 1 && cats[0].toLowerCase() === 'none' ? [] : cats) : undefined;
+        const from = flags.from ?? flags.since; const to = flags.to ?? flags.until;
+        const window = { ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) };
+        const name = p.join(' ');
+        switch (op) {
+            case 'calendar.categories': return ['calendar.categories', { target }];
+            /* The account's calendars: its main one and those shared with it (29-11); --calendar ID reads one. */
+            case 'calendar.calendars': return ['calendar.calendars', { target }];
+            case 'calendar.category-add': return name ? ['calendar.category-add', { target, name, ...opt('color'), ...why }] : { refused: 'calendar TARGET category add "Name" --color COLOUR' };
+            case 'calendar.category-rename': return name ? ['calendar.category-rename', { target, name, ...opt('to'), ...opt('color'), ...why }] : { refused: 'calendar TARGET category rename "Old" --to "New" [--color COLOUR]' };
+            case 'calendar.category-delete': return name ? ['calendar.category-delete', { target, name, ...why }] : { refused: 'calendar TARGET category delete "Name"' };
+            case 'calendar.list':
+                /* One category to keep: until 0.1.3, a second one was dropped in silence. */
+                if (cats && cats.length > 1) return { refused: `calendar list keeps the events of one category, not ${cats.length}. ${usageOf(op)}` };
+                return ['calendar.list', { target, ...window, ...(cats?.length ? { category: cats[0] } : {}), ...cal }];
+            case 'calendar.read': return need(p[0], 'calendar TARGET read ID') ?? ['calendar.read', { target, id: p[0], ...cal }];
+            case 'calendar.freebusy': return need(p[0], 'calendar TARGET freebusy "a@b,c@d" [--from DATE] [--to DATE]') ?? ['calendar.freebusy', { target, who: p.join(','), ...window }];
+            case 'calendar.attach': {
+                if (p.length < 2) return { refused: 'calendar TARGET attach EVENT_ID FILE' };
                 const b = readB64(p[1]); if (b === null) return { refused: `cannot read the file to attach: ${p[1]}` };
-                return ['contacts.attach', { target, id: p[0], attach: b, attachName: flags['attach-name'] || baseName(p[1]), ...why }];
+                return ['calendar.attach', { target, id: p[0], attach: b, attachName: flags['attach-name'] || baseName(p[1]), ...(flags.share ? { share: true } : {}), ...cal, ...why }];
             }
-            return need(p[0], 'contacts TARGET read ID') ?? ['contacts.read', { target, id: p[0] }];
+            case 'calendar.detach': return need(p.length >= 2, 'calendar TARGET detach EVENT_ID NAME|N') ?? ['calendar.detach', { target, id: p[0], which: p.slice(1).join(' '), ...cal, ...why }];
+            case 'calendar.delete': return need(p[0], 'calendar TARGET delete EVENT_ID') ?? ['calendar.delete', { target, id: p[0], ...cal, ...why }];
+            case 'calendar.respond': return need(p.length >= 2, 'calendar TARGET respond EVENT_ID accept|decline|tentative [--comment "..."]') ?? ['calendar.respond', { target, id: p[0], answer: p[1], ...opt('comment'), ...why }];
+            case 'calendar.update': return need(p[0], 'calendar TARGET update EVENT_ID [--title] [--start] [--end] [--where] [--notes] [--with] [--category NAME|none] [--online teams|none]') ?? ['calendar.update', { target, id: p[0], ...opt('title'), ...opt('start'), ...opt('end'), ...opt('where'), ...opt('notes'), ...list('with'), ...(catArr !== undefined ? { categories: catArr } : {}), ...opt('online'), ...cal, ...why }];
+            default: return need(flags.title !== undefined && flags.start !== undefined && flags.end !== undefined, 'calendar TARGET create --title "..." --start ISO --end ISO [--where "..."] [--notes "..."] [--with "a@b,c@d"] [--category NAME] [--online teams|none]') ?? ['calendar.create', { target, title: flags.title, start: flags.start, end: flags.end, ...opt('where'), ...opt('notes'), ...list('with'), ...(catArr && catArr.length ? { categories: catArr } : {}), ...opt('online'), ...cal, ...why }];
         }
-        default: return { refused: `Unknown: ${verb}. Run "${NAME} --help".` };
+    }
+    /* contacts */
+    switch (op) {
+        case 'contacts.list': return ['contacts.list', { target }];
+        case 'contacts.search': return need(p.length, 'contacts TARGET search "name"') ?? ['contacts.search', { target, text: p.join(' ') }];
+        case 'contacts.create': return need(flags.name !== undefined || flags.email !== undefined, 'contacts TARGET create --name "..." [--email "..."] [--phone "..."]') ?? ['contacts.create', { target, ...opt('name'), ...opt('email'), ...opt('phone'), ...why }];
+        case 'contacts.update': return need(p[0], 'contacts TARGET update ID [--name "..."] [--email "..."] [--phone "..."] [--type work|home|mobile]') ?? ['contacts.update', { target, id: p[0], ...opt('name'), ...opt('email'), ...opt('phone'), ...opt('type'), ...why }];
+        case 'contacts.delete': return need(p[0], 'contacts TARGET delete ID') ?? ['contacts.delete', { target, id: p[0], ...why }];
+        case 'contacts.attach': {
+            if (p.length < 2) return { refused: 'contacts TARGET attach CONTACT_ID FILE (a photo)' };
+            const b = readB64(p[1]); if (b === null) return { refused: `cannot read the file to attach: ${p[1]}` };
+            return ['contacts.attach', { target, id: p[0], attach: b, attachName: flags['attach-name'] || baseName(p[1]), ...why }];
+        }
+        default: return need(p[0], 'contacts TARGET read ID') ?? ['contacts.read', { target, id: p[0] }];
     }
 }
 
-/* Runs one command line. Resolves with { code, out, err }: nothing is printed here. */
-export async function run(argv, { env = process.env, cwd = process.cwd(), wait, onHeld } = {}) {
+/* WHAT A HELP IS ABOUT, from its words: { op } (one command), { kind }, or null. Help never acts, so a
+   word may be a target or a verb: "mail send --help" and "mail box send --help" both give send's. */
+function helpTarget(words) {
+    const [w0, w1, w2] = words;
+    if (w0 === undefined) return null;
+    if (Object.hasOwn(VERBS, w0) && VERBS[w0].usage) return { op: w0 };
+    const byTool = Object.keys(VERBS).find((k) => VERBS[k].tool === w0 && VERBS[k].usage);
+    if (byTool) return { op: byTool };
+    if (Object.hasOwn(GENERAL, w0)) return { op: GENERAL[w0] };
+    if (w0 === 'serve') return { op: 'serve' };
+    if (Object.hasOwn(TERMINAL, w0)) return { op: TERMINAL[w0] };
+    const kind = KIND_ALIASES[w0] ?? w0;
+    if (kind === 'terminal') { const sub = [w2, w1].find((w) => Object.hasOwn(TERMINAL, w ?? '')); return sub ? { op: TERMINAL[sub] } : { kind }; }
+    if (kind === 'mcp') return words.length >= 3 ? { op: 'mcp.call' } : { kind };
+    if (!KINDS.some(([k]) => k === kind)) return null;
+    const subs = subsOf(kind);
+    for (const i of [2, 1]) {
+        const sub = words[i];
+        if (!subs.includes(sub)) continue;
+        if (sub === 'category') return CATEGORY.includes(words[i + 1]) ? { op: `calendar.category-${words[i + 1]}` } : { kind };
+        return { op: `${kind}.${sub}` };
+    }
+    return { kind };
+}
+
+/* THE DIGEST, ONCE A SESSION: the first plain "tether" since the machine started says what tether can do.
+   The mark is a file in the temporary folder, by the agent's folder and the boot (so a restart says it
+   again); never in the agent's folder, whose files are the protocol's. Only the one that makes the mark says it. */
+export function firstOfSession(folder) {
+    let boot = '';
+    try { boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(); } catch { /* none: by the folder alone */ }
+    const mark = join(tmpdir(), `${NAME}-said-${createHash('sha256').update(`${folder}\n${boot}`).digest('hex').slice(0, 16)}`);
+    try { closeSync(openSync(mark, 'wx')); return true; } catch { return false; }
+}
+
+/* Runs one command line. Resolves with { code, out, err }: nothing is printed here. `digest`: say what tether
+   can do after a plain "tether" (the command does, once a session: firstOfSession). */
+export async function run(argv, { env = process.env, cwd = process.cwd(), wait, onHeld, digest = () => false } = {}) {
     const args = [...argv];
     let dir;
-    const at = args.indexOf('--dir');
-    if (at >= 0) { dir = args[at + 1]; if (!dir) return { code: 64, out: '', err: '--dir needs a folder.\n' }; args.splice(at, 2); }
-    if (['--help', '-h', 'help'].includes(args[0])) return { code: 0, out: `${helpOf(args[1])}\n`, err: '' };
-    /* `tether calendar --help` (or with its target): that kind's commands. */
-    if (args.length >= 2 && ['--help', '-h'].includes(args.at(-1))) return { code: 0, out: `${helpOf(args[0])}\n`, err: '' };
-    if (args[0] === '--version') return { code: 0, out: `${VERSION}\n`, err: '' };
+    const end = () => (args.indexOf('--') < 0 ? args.length : args.indexOf('--'));
+    const at = args.findIndex((w, i) => i < end() && (w === '--dir' || w.startsWith('--dir=')));
+    if (at >= 0) {
+        const inline = args[at].startsWith('--dir=');
+        dir = inline ? args[at].slice(6) : args[at + 1];
+        if (!dir) return { code: 64, out: '', err: '--dir needs a folder.\n' };
+        args.splice(at, inline ? 1 : 2);
+    }
+    /* HELP NEVER ACTS: --help or -h anywhere before --, "tether help", "tether help KIND [VERB]". */
+    const [first] = args;
+    const before = args.slice(0, end());
+    const isHelp = (w) => w === '--help' || w === '-h';
+    if (isHelp(first) || first === 'help') return { code: 0, out: `${helpOf(...before.slice(1).filter((w) => !isHelp(w)))}\n`, err: '' };
+    if (first === '--version') return { code: 0, out: `${VERSION}\n`, err: '' };
+    if (before.some(isHelp)) {
+        const words = plainOf(before.filter((w) => !isHelp(w)));
+        if (!words.length) return { code: 0, out: `${helpOf()}\n`, err: '' };
+        return helpTarget(words) ? { code: 0, out: `${helpOf(...words)}\n`, err: '' } : { code: 64, out: '', err: `Unknown: ${words[0]}. Run "${NAME} --help".\n` };
+    }
     const what = read(args);
     if (what.refused) return { code: 64, out: '', err: `${what.refused}\n` };
+    if (what[0] === 'serve') return { code: 64, out: '', err: `${NAME} serve runs as a command of its own.\n` };
     /* Only `files write --from LOCAL_FILE` reads a local file. Other verbs use `from`
        for their own thing (a calendar window's start, a move's source, a drag's point),
        so it must not be swallowed as a filename. */
@@ -356,18 +429,19 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), wait, 
         const saved = saveMedia(folder, media, { all: true });
         return { code: 0, out: `${text}${saved.length ? `\n${saved.join('\n')}` : ''}\n`, err: '' };
     }
-    if (r.ok) return { code: 0, out: `${r.text}\n`, err: '' };
+    if (r.ok) return { code: 0, out: `${r.text}\n${what[0] === 'targets' && digest(folder) ? `\n${DIGEST}\n` : ''}`, err: '' };
     return { code: r.nokeeper ? 3 : r.late ? 4 : 1, out: '', err: `${failed(r.text)}\n` };
 }
 
 const main = (() => { try { return realpathSync(process.argv[1] ?? '') === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
 if (main) {
     const argv = process.argv.slice(2);
-    if (argv[0] === 'serve') {
+    /* tether serve: its own options (host/serve.mjs refuses one it does not know), --name=value too; its help never serves. */
+    if (argv[0] === 'serve' && !argv.includes('--help') && !argv.includes('-h')) {
         const { serveMain } = await import('../host/serve.mjs');
-        await serveMain(argv.slice(1));
+        await serveMain(argv.slice(1).flatMap((w) => (/^--[a-z-]+=/.test(w) ? [w.slice(0, w.indexOf('=')), w.slice(w.indexOf('=') + 1)] : [w])));
     } else {
-        const r = await run(argv, { onHeld: (until) => process.stderr.write(`Waiting for a person (until ${new Date(until).toLocaleTimeString()})...\n`) });
+        const r = await run(argv, { digest: firstOfSession, onHeld: (until) => process.stderr.write(`Waiting for a person (until ${new Date(until).toLocaleTimeString()})...\n`) });
         if (r.out) process.stdout.write(r.out);
         if (r.err) process.stderr.write(r.err);
         process.exitCode = r.code;
