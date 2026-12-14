@@ -128,12 +128,29 @@ reads them.
 Exit codes of the command: 0 done, 1 refused, 2 no folder, 3 nobody keeps the
 targets, 4 not answered in time, 64 not understood.
 
+`tether KIND VERB --help` (or `tether help KIND VERB`; `-h` too, anywhere before `--`) prints that
+command's help, the same text as its MCP tool (server/help.mjs), and does nothing else. An option the
+command does not know is refused (exit 64, with the command's usage and the nearest option it knows),
+nothing asked; so is a word too many (a text with spaces goes in quotes). `--name=value` is the same as
+`--name value`; after `--` every word is a word (`tether run web -- git log --oneline`). A list (`--to`,
+`--cc`, `--bcc`, `--with`, `--keep`, `--attach`, `--category`) is given with commas, or by the option
+again; in MCP, `to`, `cc`, `bcc`, `with`, `who` and `keep` are an array or a text with commas. Other
+words: `tether terminal TARGET run|open|read|type` is `tether run|open|read|type TARGET`; on `calendar
+list` and `freebusy`, `--since`/`--until` are `--from`/`--to`; on `withdraw`, `--why` is `--reason`.
+`--to` and `--from` keep their meaning per command, each said in its help: recipients (mail send,
+forward), a window's end and start (calendar list, freebusy), a new name (category rename), a local
+file (files write `--from`), the folder a mail is in (mail move `--from`). A read takes no `--why`. The
+first plain `tether` since the machine started ends with three lines on what tether can do.
+
 ## The verbs
 
 | Command | MCP tool | Verb |
 |---|---|---|
 | `tether` / `tether targets` | `targets` | `targets` |
 | `tether notices [--all]` | `notices` | `notices` (read in the folder) |
+| `tether pending` | `pending` | `pending` |
+| `tether withdraw ID [REASON]` (`--reason`, `--why`) | `withdraw` | `withdraw` |
+| `tether lease '{json}'`, `tether lease-end` | `lease`, `lease-end` | `lease`, `lease.end` |
 | `tether open TARGET` | `terminal-open` | `terminal.open` |
 | `tether read TARGET [--lines N]` | `terminal-read` | `terminal.read` |
 | `tether type TARGET "keys" [--enter]` | `terminal-type` | `terminal.type` |
@@ -161,7 +178,7 @@ browser"):
 | `tether browser TARGET key KEY [--selector S] [--tab N]` | `browser-key` | `browser.key` |
 | `tether browser TARGET scroll [--dx N] [--dy N] [--selector S] [--tab N]` | `browser-scroll` | `browser.scroll` |
 | `tether browser TARGET drag FROM TO [--tab N]` | `browser-drag` | `browser.drag` |
-| `tether browser TARGET upload SELECTOR FILE [--name N] [--tab N]` | `browser-upload` (`path`) | `browser.upload` |
+| `tether browser TARGET upload SELECTOR FILE [--name N] [--mime TYPE] [--tab N]` | `browser-upload` (`path`) | `browser.upload` |
 
 A MAIL REFERENCE, the same for every provider: `mail:TARGET/MESSAGE-ID[?in=FOLDER&uid=N]`
 (the Message-ID without its `<>`, encoded as in an address; `in`/`uid` only hints, where it
