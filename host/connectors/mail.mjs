@@ -524,7 +524,8 @@ export function mail({ fetch: fetchImpl = globalThis.fetch, connect = tlsConnect
         }
         const watched = watch(target, ctx.agent, { id: messageId, to: [...m.to, ...m.cc, ...m.bcc], subject: m.subject ?? decodeWords(headerOf(splitHead(raw)[0], 'Subject')) });
         const ref = messageId ? mailRef(target.id, messageId) : '';
-        return { text: `Sent to ${m.to.join(', ')}${copies}${files} (accepted by the server; Message-ID ${messageId}${ref ? `; ref: ${ref}` : ''}).${kept}${watched}`, size: 0 };
+        /* `ref` as a field too: the keeper journals it, so a chat can offer the mail sent (Clavarium, 14-12). */
+        return { text: `Sent to ${m.to.join(', ')}${copies}${files} (accepted by the server; Message-ID ${messageId}${ref ? `; ref: ${ref}` : ''}).${kept}${watched}`, size: 0, ...(ref ? { ref } : {}) };
     }
 
     /* ---------- messages to send later (IMAP/SMTP) ----------
