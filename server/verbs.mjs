@@ -153,6 +153,14 @@ export function mailRef(target, messageId, { folder, uid } = {}) {
     const ref = `mail:${t}/${encodeURIComponent(id)}${hint.size ? `?${hint}` : ''}`;
     return ref.length > MAIL_REF_MAX ? `mail:${t}/${encodeURIComponent(id)}` : ref;
 }
+/* HOW THE PERSON OPENS IT (14-12): a Markdown link ready to copy, [Subject](mail:...), given beside each ref, so an AI
+   that speaks of a mail links it rather than making the person ask for it again. Brackets and lines of the subject
+   are made harmless; no ref, no link. */
+export function mailLink(subject, ref) {
+    if (!ref) return '';
+    const s = oneLine(subject, 120).replace(/[[\]]/g, (c) => (c === '[' ? '(' : ')')) || 'the mail';
+    return `[${s}](${ref})`;
+}
 /* A reference read back: { target, messageId: '<...>', folder?, uid? }, or null when it is not one. */
 export function readMailRef(text) {
     const m = /^mail:([^/\s?#]{1,100})\/([^?\s#]{1,1000})(?:\?([^\s#]*))?$/.exec(String(text ?? '').trim());

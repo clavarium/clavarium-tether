@@ -12,7 +12,7 @@
  * tests. Message ids are Graph's own opaque ids (long strings), used as the
  * "uid" for read/move/flag.
  */
-import { no, asDate, mailRef, Refused } from '../../server/verbs.mjs';
+import { no, asDate, mailRef, mailLink, Refused } from '../../server/verbs.mjs';
 import { compose, keptFiles, listOf, sendAt, wallClock } from '../compose.mjs';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
@@ -79,7 +79,7 @@ export function graphMail({ fetch: fetchImpl = globalThis.fetch, token }) {
 
     /* Each with its reference (mail:TARGET/MESSAGE-ID: Graph's id changes when a mail is moved, its Message-ID does not). */
     const refOf = (target, m) => (target?.id ? mailRef(target.id, m?.internetMessageId, { uid: m?.id }) : '');
-    const brief = (m, target) => { const ref = refOf(target, m); return `#${m.id}\n  ${m.receivedDateTime ?? ''}\n  From: ${addrsOf([m.from])}\n  Subject: ${m.subject ?? ''}${ref ? `\n  ref: ${ref}` : ''}`; };
+    const brief = (m, target) => { const ref = refOf(target, m); return `#${m.id}\n  ${m.receivedDateTime ?? ''}\n  From: ${addrsOf([m.from])}\n  Subject: ${m.subject ?? ''}${ref ? `\n  ref: ${ref}\n  link: ${mailLink(m.subject, ref)}` : ''}`; };
     /* The same message as data, for a person's own view (Clavarium's mailbox asset, 16-11): the text stays what an agent reads. */
     const item = (m, target) => ({ id: m.id, ref: refOf(target, m) || null, date: m.receivedDateTime ?? null, from: addrsOf([m.from]), subject: m.subject ?? '',
         unread: typeof m.isRead === 'boolean' ? !m.isRead : null, attachments: typeof m.hasAttachments === 'boolean' ? m.hasAttachments : null });
@@ -129,7 +129,7 @@ export function graphMail({ fetch: fetchImpl = globalThis.fetch, token }) {
             } catch { /* not a meeting invitation */ }
             const head = [`From: ${addrsOf([m.from])}`, `To: ${addrsOf(m.toRecipients)}`, m?.ccRecipients?.length ? `Cc: ${addrsOf(m.ccRecipients)}` : '', `Date: ${m.receivedDateTime ?? ''}`, `Subject: ${m.subject ?? ''}`].filter(Boolean).join('\n');
             const ref = refOf(target, m);
-            const full = `${ref ? `ref: ${ref}\n` : ''}${head}\n\n${bodyText}${invite}${att ? `\n\nAttachments:\n${att}` : ''}`;
+            const full = `${ref ? `ref: ${ref}\nlink: ${mailLink(m.subject, ref)}\n` : ''}${head}\n\n${bodyText}${invite}${att ? `\n\nAttachments:\n${att}` : ''}`;
             const text = full.length > READ_MAX ? `${full.slice(0, READ_MAX)}\n\n(Large message — showing the first ${Math.round(READ_MAX / 1024)} KB.)` : full;
             const words = `${bodyText}${invite}`;
             const message = { id: m.id, ref: ref || null, from: addrsOf([m.from]), to: addrsOf(m.toRecipients), cc: addrsOf(m.ccRecipients), date: m.receivedDateTime ?? null,

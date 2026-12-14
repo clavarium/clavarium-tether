@@ -223,13 +223,13 @@ export const VERBS = {
     'mail.list': {
         kind: 'mail', usage: [`${T} mail TARGET list [--mailbox NAME] [--since DATE] [--before DATE]`],
         short: 'recent messages (default: last 30 days)',
-        text: 'Recent messages of a mailbox target: who, subject, when — newest first. By default the last 30 days; give since and/or before (ISO date or date-time) to look at any past window, e.g. a given week or month.',
+        text: 'Recent messages of a mailbox target: who, subject, when — newest first. By default the last 30 days; give since and/or before (ISO date or date-time) to look at any past window, e.g. a given week or month. Each comes with its link: speaking of one to the person, put that link, so they open it with a tap.',
         options: { ...BOX, '--since': 'value', '--before': 'value' }, elsewhere: { '--from': 'a window of mail is --since DATE and --before DATE', '--until': 'the end of a window of mail is --before DATE' }, max: 0, tool: 'mail-list',
     },
     'mail.read': {
         kind: 'mail', usage: [`${T} mail TARGET read UID [--mailbox NAME]`],
         short: 'one message in full',
-        text: 'One message in full (headers and body) by its number (uid). An invitation also shows its date.',
+        text: 'One message in full (headers and body) by its number (uid). An invitation also shows its date. Its link comes first: speaking of it to the person, put that link, so they open it with a tap.',
         options: { ...BOX }, max: 1, tool: 'mail-read',
     },
     'mail.source': {
