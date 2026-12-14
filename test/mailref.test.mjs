@@ -96,7 +96,8 @@ test('mail.list, mail.search and mail.read give each mail its reference, with wh
     const found = await m.run('mail.search', BOX, { text: 'Quote' }, ctx());
     assert.match(found.text, /ref: mail:work-box\/one%40example\.com\?in=INBOX&uid=7/);
     const read = await m.run('mail.read', BOX, { uid: '7' }, ctx());
-    assert.match(read.text, /^ref: mail:work-box\/one%40example\.com\?in=INBOX&uid=7\nFrom: Ann/);
+    assert.match(read.text, /^ref: mail:work-box\/one%40example\.com\?in=INBOX&uid=7\nlink: \[Quote\]\(mail:work-box\/one%40example\.com\?in=INBOX&uid=7\)\nFrom: Ann/);
+    assert.match(list.text, /\n {2}link: \[Quote\]\(mail:work-box\/one%40example\.com\?in=INBOX&uid=7\)/);
 });
 
 test('mail.open: where it was seen first (checked), then searched by Message-ID when moved; gone is said', async () => {

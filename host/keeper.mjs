@@ -359,7 +359,7 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
         let unjournaled = false;
         const fine = ok && !res?.toolError;
         if (lease && !fine) { const cur = store.leases(who.id).find((x) => x.id === lease.id); if (cur) store.putLease({ ...cur, failed: cur.failed + 1 }); }
-        try { journal.append({ ...base, decision: outcome.decision, because: lease ? 'lease' : d.go === 'yes' ? d.because : undefined, by: outcome.by, ...(edited.length ? { edited: edited.join(', ') } : {}), ok: fine, error: error ?? (res?.toolError ? 'the tool reported an error' : undefined), size: res?.size, exit: res?.exit, ms: now() - started, request: asked ?? lease?.id }); } catch { unjournaled = true; }
+        try { journal.append({ ...base, decision: outcome.decision, because: lease ? 'lease' : d.go === 'yes' ? d.because : undefined, by: outcome.by, ...(edited.length ? { edited: edited.join(', ') } : {}), ok: fine, error: error ?? (res?.toolError ? 'the tool reported an error' : undefined), size: res?.size, exit: res?.exit, ms: now() - started, request: asked ?? lease?.id, ref: fine && typeof res?.ref === 'string' ? res.ref : undefined }); } catch { unjournaled = true; }
         if (ok && unjournaled) res = { ...res, text: `${res.text}\n(The journal could not record this act.)` };
         if (ok && edited.length) res = { ...res, text: `${res.text}\n(${outcome.by?.name ?? 'A person'} edited ${edited.join(', ')} before approving: what was sent is their text, not yours.)` };
         if (!ok) no(hide(error, known));

@@ -108,7 +108,7 @@ test('a mail sent from a classic box that comes back: the agent and the person a
     const h = hostOf(BOX, clock); conn.wake(h.hand);
     const r = await conn.run('mail.send', BOX, { to: 'bob@example.com, carol@example.com', subject: 'Devis', body: 'hello' }, ctx());
     const mid = /Message-ID (<[^>]+>)/.exec(r.text)?.[1];
-    assert.ok(mid, 'the Message-ID is told'); assert.match(r.text, /accepted by the server/); assert.match(r.text, /watches for a return for 48 h/);
+    assert.ok(mid, 'the Message-ID is told'); assert.equal(r.ref, `mail:c1/${encodeURIComponent(mid.slice(1, -1))}`, 'its reference as a field too'); assert.match(r.text, /accepted by the server/); assert.match(r.text, /watches for a return for 48 h/);
     assert.equal(conn.watched().length, 1);
     s.put('INBOX', dsn(mid, 'bob@example.com'));
     s.put('INBOX', 'From: Carol <carol@example.com>\r\nAuto-Submitted: auto-replied\r\nSubject: Re: Devis\r\n\r\naway');

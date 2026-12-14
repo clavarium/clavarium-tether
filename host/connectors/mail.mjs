@@ -25,7 +25,7 @@
  * verbs reimplemented here so the token stays host-side and the levels gate them.
  */
 import { connect as tlsConnect } from 'node:tls';
-import { no, Refused, asDate, mailRef, readMailRef } from '../../server/verbs.mjs';
+import { no, Refused, asDate, mailRef, mailLink, readMailRef } from '../../server/verbs.mjs';
 import { refreshAccess, thunderbird, xoauth2, PROVIDERS } from '../oauth.mjs';
 import { Exchange, quoted, imapDate } from '../imap.mjs';
 import { send as smtpSend, buildMessage, address } from '../smtp.mjs';
@@ -352,7 +352,7 @@ export function mail({ fetch: fetchImpl = globalThis.fetch, connect = tlsConnect
             const type = headerOf(block, 'Content-Type').toLowerCase();
             const at = new Date(when);
             byUid.set(uid, {
-                item: `#${uid}  ${when}\n  From: ${headerOf(block, 'From')}\n  Subject: ${headerOf(block, 'Subject')}${ref ? `\n  ref: ${ref}` : ''}`,
+                item: `#${uid}  ${when}\n  From: ${headerOf(block, 'From')}\n  Subject: ${headerOf(block, 'Subject')}${ref ? `\n  ref: ${ref}\n  link: ${mailLink(headerOf(block, 'Subject'), ref)}` : ''}`,
                 message: { id: String(uid), ref: ref || null, date: Number.isNaN(at.getTime()) ? null : at.toISOString(), from: headerOf(block, 'From'), subject: headerOf(block, 'Subject'),
                     unread: flags ? !/\\Seen\b/i.test(flags[1]) : null,
                     /* multipart/mixed is what carries files; a related or alternative one carries pictures or two bodies; none is plain text. */
@@ -524,7 +524,8 @@ export function mail({ fetch: fetchImpl = globalThis.fetch, connect = tlsConnect
         }
         const watched = watch(target, ctx.agent, { id: messageId, to: [...m.to, ...m.cc, ...m.bcc], subject: m.subject ?? decodeWords(headerOf(splitHead(raw)[0], 'Subject')) });
         const ref = messageId ? mailRef(target.id, messageId) : '';
-        return { text: `Sent to ${m.to.join(', ')}${copies}${files} (accepted by the server; Message-ID ${messageId}${ref ? `; ref: ${ref}` : ''}).${kept}${watched}`, size: 0 };
+        /* `ref` as a field too: the keeper journals it, so a chat can offer the mail sent (Clavarium, 14-12). */
+        return { text: `Sent to ${m.to.join(', ')}${copies}${files} (accepted by the server; Message-ID ${messageId}${ref ? `; ref: ${ref}` : ''}).${kept}${watched}`, size: 0, ...(ref ? { ref } : {}) };
     }
 
     /* ---------- messages to send later (IMAP/SMTP) ----------
@@ -752,7 +753,7 @@ export function mail({ fetch: fetchImpl = globalThis.fetch, connect = tlsConnect
                 const raw = fetched.slice(cut + 1).replace(/\)\s*$/, '');
                 /* Its reference first: what the agent cites, and what opens it again wherever it is moved. */
                 const ref = mailRef(target.id, headerOf(splitHead(raw)[0], 'Message-ID'), { folder: boxOf(target, a.mailbox), uid });
-                const text = `${ref ? `ref: ${ref}\n` : ''}${renderMessage(raw)}`;
+                const text = `${ref ? `ref: ${ref}\nlink: ${mailLink(headerOf(splitHead(raw)[0], 'Subject'), ref)}\n` : ''}${renderMessage(raw)}`;
                 /* The fetch is bounded; if it filled, say the message was longer. */
                 const cut2 = Buffer.byteLength(raw) >= READ_MAX ? `\n\n(Large message — showing the first ${Math.round(READ_MAX / 1024)} KB.)` : '';
                 let data;

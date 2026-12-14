@@ -193,6 +193,22 @@ test('the keeper: a call that needs a person waits; Accept runs it, Refuse refus
     assert.equal(j[1].by.name, 'Owner'); assert.equal(j[1].exit, 0); assert.equal(j[1].size, 3);
 });
 
+/* A mail sent: the connector's `ref` (mail:TARGET/ID) kept in the journal line of the act, so a chat can offer to open
+   it (Clavarium, 14-12); a failed act keeps none. */
+test('the keeper journals the reference a done act gives (a mail sent), never one of a failed act', async () => {
+    const now = clock();
+    let fail = false;
+    const conn = { run: async () => { if (fail) throw new Error('no'); return { text: 'Sent.', size: 0, ref: 'mail:box/m1%40example.com' }; }, async close() {} };
+    const k = keeper(tmp(), { now, timeout: 60_000, connectors: { fake: conn } });
+    k.store.putTarget({ id: 'box', title: 'Box', kind: 'mail', connector: 'fake' });
+    k.store.grant('box', BOT.id, 'free');
+    assert.equal((await k.act('mail.send', { target: 'box', to: 'bob@example.com', subject: 'Hi', body: 'x' }, BOT)).ok, true);
+    assert.equal(k.journal({ limit: 1 })[0].ref, 'mail:box/m1%40example.com');
+    fail = true;
+    assert.equal((await k.act('mail.send', { target: 'box', to: 'bob@example.com', subject: 'Hi', body: 'x' }, BOT)).ok, false);
+    assert.equal(k.journal({ limit: 1 })[0].ref, undefined);
+});
+
 test('the keeper tells its page (onChange) when an approval opens and when it ends -- so a screen watching it sees them all, not one at a time', async () => {
     const { k } = setup('propose');
     const seen = [];
