@@ -75,6 +75,32 @@ person may change before approving (an MCP call's texts; a terminal line's
 | `timeout` | nobody answered before `until` (the host's limit, 10 minutes by default) |
 | `stopped` | a person stopped that agent, or everybody |
 
+## A setting proposed
+
+A host may let agents PROPOSE a change of its own settings -- a machine's memory, an access for a day, a
+thermostat's temperature -- without ever letting them change one. A target's connector lists what it accepts:
+
+    connector.settings(target, ctx) -> [{ id, label, description,
+        fields: [{ id, label, type: 'size'|'number'|'choice'|'text', unit?: 'MB'|'GB', min?, max?, steps?, values?, required? }],
+        durations?: ['15m'|'1h'|'4h'|'1d'|'7d'|'30d'|'always', ...] }]
+    connector.review(target, { item, values, for? }, ctx) -> { now?: { field: 'as it is now' }, problem?: 'why it cannot be' }   (optional)
+    connector.run('propose', target, { item, values, for? }, ctx) -> { text }                                                    (once approved)
+
+The agent says it with `tether propose TARGET ITEM field=value ... [--for 1d] --why "..."` (MCP: `propose`), and reads
+what each target accepts in its list of targets (`tether`). The keeper:
+
+1. checks it against the list (`server/settings.mjs`): an item and fields it has; a size written 4G, 512M or 1.5T;
+   a number or a size between two `steps` put on the next one up; out of bounds, refused with the bounds; `for` one
+   of the item's `durations` (absent: for good);
+2. asks the connector's `review`, when it has one: a `problem` refuses it at once, with that sentence;
+3. opens a request, `verb: 'propose'`, its `card` `{ kind: 'propose', item, label, values, for?, fields: [{ id, label,
+   now?, after }] }` (`values` as checked: what `run` will be given) -- at ANY level the agent has on the target, even `free`: a setting is always a person's yes. `always`
+   is refused for it (`decide` throws): it is accepted once;
+4. approved, calls `connector.run('propose', ...)` and gives the agent its text; refused, timed out or withdrawn, as
+   any request.
+
+Who may say yes is the host's business, as for any request (its page, its own checks before `decide`).
+
 ## Stop
 
 One call cuts every target of an agent, or of everybody (`*`): requests

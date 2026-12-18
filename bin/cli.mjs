@@ -86,7 +86,7 @@ function plainOf(argv, unknownTakesValue = false) {
     }
     return plain;
 }
-const GENERAL = { targets: 'targets', pending: 'pending', notices: 'notices', withdraw: 'withdraw', lease: 'lease', 'lease-end': 'lease.end' };
+const GENERAL = { targets: 'targets', pending: 'pending', notices: 'notices', withdraw: 'withdraw', lease: 'lease', 'lease-end': 'lease.end', propose: 'propose' };
 const TERMINAL = { run: 'terminal.run', open: 'terminal.open', read: 'terminal.read', type: 'terminal.type' };
 const OF_TARGET = ['files', 'browser', 'mail', 'calendar', 'contacts'];
 const subsOf = (kind) => [...new Set(Object.keys(VERBS).filter((k) => k.startsWith(`${kind}.`) && VERBS[k].usage).map((k) => k.slice(kind.length + 1).replace(/^category-.*/, 'category')))];
@@ -134,7 +134,7 @@ function optionsOf(op, argv) {
         const kind = Object.hasOwn(known, name) ? known[name] : undefined;
         const who = saidOf(op) ? `${NAME} ${saidOf(op)}` : `${NAME} alone`;
         if (!kind) {
-            const text = v.max === Infinity && op !== 'withdraw' && op !== 'lease' ? ' A text or a command with options of its own: in quotes, or after --.' : '';
+            const text = v.max === Infinity && op !== 'withdraw' && op !== 'lease' && op !== 'propose' ? ' A text or a command with options of its own: in quotes, or after --.' : '';
             if (v.elsewhere?.[name]) throw new Error(`${who} does not know ${name}: ${v.elsewhere[name]}.`);
             const guess = closest(name, Object.keys(known));
             const knows = Object.keys(known).length ? `it knows ${Object.keys(known).join(', ')}` : 'it takes no option';
@@ -191,6 +191,20 @@ function build(op, target, p, flags) {
         case 'notices': return ['notices', { all: flags.all === true }];
         case 'lease': { try { return ['lease', JSON.parse(p.join(' '))]; } catch { return { refused: `${NAME} lease '{"why": "...", "minutes": 45, "estimate": 120, "lines": [{ "target": "T", "actions": ["mail.move"], "scope": "Invoices" }]}'` }; } }
         case 'lease.end': return ['lease.end', {}];
+        case 'propose': {
+            /* tether propose TARGET ITEM field=value ...: each field once. */
+            const usage = `${NAME} propose TARGET ITEM field=value ... [--for 1h|1d|always] --why "..."   (what each target accepts: ${NAME})`;
+            if (!p[0] || !p[1]) return { refused: usage };
+            const values = {};
+            for (const w of p.slice(2)) {
+                const at = w.indexOf('=');
+                if (at < 1) return { refused: `"${w}" is not field=value. ${usage}` };
+                const k = w.slice(0, at);
+                if (Object.hasOwn(values, k)) return { refused: `${k} is given twice. ${usage}` };
+                values[k] = w.slice(at + 1);
+            }
+            return ['propose', { target: p[0], item: p[1], values, ...opt('for'), ...why }];
+        }
         case 'withdraw': {
             /* The reason: the words after the ID, or --reason (or --why, its other name): once. */
             const reason = flags.reason ?? flags.why;

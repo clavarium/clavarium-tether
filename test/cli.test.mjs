@@ -95,7 +95,7 @@ test('help in two steps (29-11): the kinds first, then one kind\'s commands; eve
     /* Nothing lost: each command line of the full list is shown by one kind (serve aside: not an agent's). */
     const shown = new Set();
     for (const k of ['terminal', 'files', 'mail', 'calendar', 'contacts', 'browser', 'mcp']) for (const l of (await run(['help', k])).out.split('\n')) shown.add(l);
-    const missing = HELP.split('\n').filter((l) => l.startsWith('  tether ') && !/^  tether (serve|pending|notices|withdraw|lease)\b/.test(l) && l.trim() !== 'tether' && !/^  tether +your targets/.test(l) && !shown.has(l));
+    const missing = HELP.split('\n').filter((l) => l.startsWith('  tether ') && !/^  tether (serve|pending|notices|withdraw|lease|propose)\b/.test(l) && l.trim() !== 'tether' && !/^  tether +your targets/.test(l) && !shown.has(l));
     assert.deepEqual(missing, []);
 });
 
@@ -121,7 +121,7 @@ import { mcpArgOf } from '../server/help.mjs';
 
 /* One working command line for each verb of the command. */
 const SAMPLE = {
-    targets: [], pending: ['pending'], notices: ['notices'], withdraw: ['withdraw', 'r1'], lease: ['lease', '{"why":"w","minutes":5,"estimate":3,"lines":[]}'], 'lease.end': ['lease-end'],
+    targets: [], pending: ['pending'], notices: ['notices'], withdraw: ['withdraw', 'r1'], lease: ['lease', '{"why":"w","minutes":5,"estimate":3,"lines":[]}'], 'lease.end': ['lease-end'], propose: ['propose', 'host', 'machine', 'memory=4G'],
     'terminal.run': ['run', 'web', 'ls'], 'terminal.open': ['open', 'web'], 'terminal.read': ['read', 'web'], 'terminal.type': ['type', 'web', 'q'],
     'files.list': ['files', 'w', 'list'], 'files.read': ['files', 'w', 'read', 'a'], 'files.search': ['files', 'w', 'search', 'x'], 'files.write': ['files', 'w', 'write', 'a', '--text', 't'],
     'files.move': ['files', 'w', 'move', 'a', 'b'], 'files.delete': ['files', 'w', 'delete', 'a'],

@@ -64,6 +64,13 @@ export const VERBS = {
         text: 'Ask a person ONCE for a while of autonomy, instead of one approval per action, when you have much to do: why, how long, about how many actions, and the list of what you will do -- each line one target, its actions (verbs like mail.move, or an MCP server\'s tool names) and a scope (a path, the first words of a command, a site, a mail folder, or the addresses and domains a mail may go to). Only what is listed goes without asking, never beyond your level; the rest is asked as before. It ends when its time is up, its actions are spent (the estimate and half again), or with lease-end.',
         options: {}, max: Infinity, tool: 'lease',
     },
+    propose: {
+        kind: 'general', usage: [`${T} propose TARGET ITEM field=value ... [--for 1h|1d|always] --why "..."`],
+        also: `What each target accepts, and its bounds: ${T} (the list of your targets). A size is written 4G, 512M or 1.5T.`,
+        short: 'propose a change of one of a target\'s settings: a person approves it',
+        text: 'Propose a change of one of the settings a target accepts proposals for (its list: tether, your targets): the item, its fields and their new values, how long when it may be given for a while, and why in one line. You never change it yourself: a person sees a card with what it is now and what it becomes, and says yes or no; approved, it is applied, and you get how it went. A value between two steps is put on the next one up; a value out of bounds is refused, with the bounds.',
+        options: { '--for': 'value' }, mcp: { '--for': 'for' }, max: Infinity, tool: 'propose',
+    },
     'lease.end': {
         kind: 'general', usage: [`${T} lease-end`],
         short: 'say you are done: the autonomy ends',

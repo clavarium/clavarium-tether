@@ -49,6 +49,7 @@ import { NAME } from '../server/name.mjs';
 import { approvals as openApprovals, TIMEOUT_MS } from './approvals.mjs';
 import { cardOf } from '../server/cards.mjs';
 import { cleanLines, lineCovers, lineText, capOf, MINUTES_MAX, ESTIMATE_MAX } from '../server/leases.mjs';
+import { schemaOf, checkProposal, sayProposable, sayValue } from '../server/settings.mjs';
 import { local as localConnector } from './connectors/local.mjs';
 import { ssh as sshConnector } from './connectors/ssh.mjs';
 import { webdav as webdavConnector } from './connectors/webdav.mjs';
@@ -92,13 +93,17 @@ export function sayTargets(list) {
     if (!list.length) return 'You were given no target.';
     const out = ['Your targets:'];
     for (const t of list) {
+        /* What it accepts proposals for (settings.mjs): a person approves each. */
+        const proposes = t.proposes?.length ? [`      you may propose (a person approves each): ${NAME} propose ${t.id} ITEM field=value ... --why "..."`, ...sayProposable(t.proposes).map((x) => `        ${x}`)] : [];
         if (t.kind === 'mcp') {
             out.push(`  ${t.id} (mcp) "${t.title}": an external MCP server: ${MCP_MEANS[t.level]}; its tools are named ${t.id}-... among your MCP tools${t.tools !== undefined ? ` (${t.tools} now)` : ''}; by command: ${NAME} mcp ${t.id}`);
             if (t.needs) out.push(`      ${t.title} needs its owner to ${t.needs === 'signin' ? 'sign in' : 'reconnect'}: its tools wait until then`);
+            out.push(...proposes);
             continue;
         }
         out.push(`  ${t.id} (${t.kind}) "${t.title}": ${t.level}: ${MEANS[t.level]}`);
         if (t.level === 'frame' && t.rules.length) out.push(`      allowed without asking: ${t.rules.map(ruleText).join(', ')}`);
+        out.push(...proposes);
     }
     out.push('Say why in one short line when you act: a person may read it before deciding.');
     return out.join('\n');
@@ -220,6 +225,12 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             const mine = all.filter((t) => t.kind === 'mcp').length ? offered(all, who.id, { reserved: RESERVED }) : [];
             const list = all.filter((t) => t.grants[who.id]).map((t) => ({ id: t.id, title: t.title, kind: t.kind, level: t.grants[who.id].level, rules: t.grants[who.id].rules,
                 ...(t.kind === 'mcp' ? { tools: mine.filter((x) => x.target === t.id).length, ...(t.catalog?.needs ? { needs: t.catalog.needs } : {}) } : {}) }));
+            /* What each target accepts proposals for (settings.mjs): said with it, as its connector lists them now. */
+            for (const x of list) {
+                const conn = conns[store.target(x.id)?.connector];
+                if (typeof conn?.settings !== 'function') continue;
+                try { const schema = schemaOf(await conn.settings(store.target(x.id), ctxOf(store.target(x.id), who.id))); if (schema.length) x.proposes = schema; } catch { /* said without them */ }
+            }
             const [l] = store.leases(who.id);
             return { text: `${sayTargets(list)}${l ? `\nYour autonomy, until ${l.until}: ${l.count} of ${l.cap} actions used; ${l.lines.map((x) => lineText(x)).join('; ')}` : ''}`, data: list };
         }
@@ -240,6 +251,7 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             return { text: `Withdrew the request ${oneLine(a.id, 100)}: it can no longer be approved.` };
         }
         if (verb === 'lease') return askLease(a, who, me, held);
+        if (verb === 'propose') return askProposal(a, who, me, held);
         if (verb === 'lease.end') {
             const [l] = store.leases(who.id);
             if (!l) no('no autonomy of yours is running');
@@ -383,6 +395,44 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
         if (outcome.decision === 'timeout') no(`not answered within ${minutes} minute${minutes === 1 ? '' : 's'}: nothing was done`);
         if (outcome.decision === 'withdrawn') no(`withdrawn by the AI${outcome.word ? `: "${outcome.word}"` : ''}: nothing was done`);
         no('a person stopped everything for you: nothing was done');
+    }
+
+    /* ---- A SETTING OF THE HOST'S, PROPOSED (settings.mjs) ----
+       The target says what it accepts (connector.settings); the proposal is checked against it, then reviewed by the
+       connector when it can (connector.review: what it is now, or why it cannot be), then ALWAYS asked of a person,
+       whatever the agent's level -- once: never "always". Approved, the connector applies it. */
+    async function askProposal(a, who, me, held) {
+        const t = store.target(a.target);
+        if (!t || !t.grants?.[who.id]) no(`no target ${a.target} that you were given`);
+        const conn = conns[t.connector];
+        if (!conn) no(`${t.title} cannot be reached from here: its connector is off`);
+        if (typeof conn.settings !== 'function') no(`${t.title} accepts no proposal`);
+        const ctx = ctxOf(t, who.id);
+        const schema = schemaOf(await conn.settings(t, ctx));
+        const p = checkProposal(schema, a.item, a.values, a.for);
+        const it = schema.find((x) => x.id === p.item);
+        const base = { agent: me, target: { id: t.id, title: t.title }, verb: 'propose', detail: detailOf('propose', p), why: a.why };
+        /* Its connector's look: what each field is now, or why it cannot be (nothing would change, not allowed...). */
+        let review = {};
+        if (typeof conn.review === 'function') {
+            review = (await conn.review(t, p, ctx)) ?? {};
+            if (review.problem) { journal.append({ ...base, decision: 'refused', because: 'review', word: oneLine(review.problem, 300) }); no(oneLine(review.problem, 300)); }
+        }
+        const was = review.now && typeof review.now === 'object' ? review.now : {};
+        const card = { kind: 'propose', item: it.id, label: it.label, values: p.values, ...(p.for ? { for: p.for } : {}),
+            fields: Object.entries(p.values).map(([k, v]) => { const f = it.fields.find((x) => x.id === k); return { id: k, label: f.label, after: sayValue(f, v), ...(was[k] !== undefined ? { now: oneLine(was[k], 100) } : {}) }; }),
+            ...(review.about && typeof review.about === 'object' ? { about: review.about } : {}) };
+        const { request, decision } = queue.open({ ...base, card });
+        offer(request, held);
+        const outcome = await decision;
+        if (outcome.decision !== 'yes') notApproved(outcome, base);
+        if (store.stopped(who.id)) no('a person stopped everything for you: nothing was done');
+        const started = now();
+        let res; let error;
+        try { res = await conn.run('propose', t, p, ctx); } catch (e) { error = e instanceof Refused ? e.message : `failed: ${e?.message ?? e}`; }
+        try { journal.append({ ...base, decision: outcome.decision, by: outcome.by, ok: !error, error, ms: now() - started, request: request.id }); } catch { /* told anyway */ }
+        if (error) no(hide(error, known));
+        return { text: hide(res?.text ?? 'Applied.', known), data: { item: p.item, values: p.values, ...(p.for ? { for: p.for } : {}) } };
     }
 
     /* ---- AUTONOMY FOR A WHILE (leases.mjs) ----
@@ -841,6 +891,7 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
             const r = queue.get(oneLine(id, 100));
             const lease = r?.verb === 'lease';
             if (lease && decision === 'always') no('an autonomy is accepted once: yes or no');
+            if (r?.verb === 'propose' && decision === 'always') no('a proposal is accepted once: yes or no');
             return queue.decide(oneLine(id, 100), decision, byRef(by), word, args === undefined ? undefined : { args: lease ? leaseChoice(r, decision, args) : editedArgs(oneLine(id, 100), decision, args) });
         },
         leases: (agent) => store.leases(agent),
