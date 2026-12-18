@@ -78,6 +78,8 @@ export function graphMail({ fetch: fetchImpl = globalThis.fetch, token }) {
     }
 
     /* Each with its reference (mail:TARGET/MESSAGE-ID: Graph's id changes when a mail is moved, its Message-ID does not). */
+    /* A mail sent from a draft: found again by its Message-ID (the draft's id is not the sent one's). */
+    const sentRef = (target, d) => (target?.id && d?.internetMessageId ? mailRef(target.id, d.internetMessageId) : '');
     const refOf = (target, m) => (target?.id ? mailRef(target.id, m?.internetMessageId, { uid: m?.id }) : '');
     const brief = (m, target) => { const ref = refOf(target, m); return `#${m.id}\n  ${m.receivedDateTime ?? ''}\n  From: ${addrsOf([m.from])}\n  Subject: ${m.subject ?? ''}${ref ? `\n  ref: ${ref}\n  link: ${mailLink(m.subject, ref)}` : ''}`; };
     /* The same message as data, for a person's own view (Clavarium's mailbox asset, 16-11): the text stays what an agent reads. */
@@ -301,10 +303,20 @@ export function graphMail({ fetch: fetchImpl = globalThis.fetch, token }) {
             }
             /* A mark of our own in the message's headers: a report that comes back carries it (a return is found by it). */
             const ref = `<${Date.now().toString(36)}.${Math.random().toString(36).slice(2)}@tether>`;
-            await call(target, ctx, 'POST', '/me/sendMail', { message: { ...message, internetMessageHeaders: [{ name: 'X-Tether-Ref', value: ref }] }, saveToSentItems: true });
+            const marked = { ...message, internetMessageHeaders: [{ name: 'X-Tether-Ref', value: ref }] };
             const watch = { id: ref, to: [...to, ...listOf(a.cc), ...listOf(a.bcc)], subject: message.subject, from: at?.getTime() };
-            if (at) return { text: scheduled(at, to, withNames(files)), size: 0, watch };
-            return { text: `Sent to ${to.join(', ')}${copies(listOf(a.cc))}${withNames(files)} (accepted by Microsoft).`, size: 0, watch };
+            if (at) {
+                await call(target, ctx, 'POST', '/me/sendMail', { message: marked, saveToSentItems: true });
+                return { text: scheduled(at, to, withNames(files)), size: 0, watch };
+            }
+            /* Sent now: prepared in Drafts, then sent -- its Message-ID known, so the chat can offer the mail sent, as on
+               IMAP (18-12, the owner). The prepared one not sent stays in Drafts, and that is said. */
+            const d = await call(target, ctx, 'POST', '/me/messages', marked);
+            if (!d?.id) no(`${target.title}: the mailbox did not prepare the message -- nothing was sent`);
+            try { await call(target, ctx, 'POST', `/me/messages/${encodeURIComponent(d.id)}/send`); }
+            catch (e) { const unsure = /may have been done/.test(e?.message ?? ''); no(`${e?.message ?? 'the message was not sent'}${unsure ? '' : '; the prepared message is in Drafts'}`); }
+            const sent = sentRef(target, d);
+            return { text: `Sent to ${to.join(', ')}${copies(listOf(a.cc))}${withNames(files)} (accepted by Microsoft${sent ? `; ref: ${sent}` : ''}).`, size: 0, watch, ...(sent ? { ref: sent } : {}) };
         },
         /* Reply in the thread: Graph drafts the reply (its recipients, its quoted
            original), the answer is put above the quote, new files joined, then it
@@ -377,7 +389,8 @@ export function graphMail({ fetch: fetchImpl = globalThis.fetch, token }) {
         catch (e) { const unsure = /may have been done/.test(e?.message ?? ''); no(`${e?.message ?? 'the message was not sent'}${unsure ? '' : '; the prepared message is in Drafts'}`); }
         const watch = { id: d.internetMessageId || null, to: [...to, ...cc, ...listOf(a.bcc)], subject: d.subject ?? '', from: at?.getTime() };
         if (at) return { text: scheduled(at, to, joined), size: 0, watch };
-        return { text: `Sent to ${to.join(', ')}${copies(cc)}${joined} (accepted by Microsoft).`, size: 0, watch };
+        const sent = sentRef(target, d);
+        return { text: `Sent to ${to.join(', ')}${copies(cc)}${joined} (accepted by Microsoft${sent ? `; ref: ${sent}` : ''}).`, size: 0, watch, ...(sent ? { ref: sent } : {}) };
     }
 }
 

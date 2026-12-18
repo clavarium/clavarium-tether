@@ -76,30 +76,31 @@ test('a plain message has no invitation section (the event cast fails and is ign
 });
 
 test('send posts a well-formed Graph message from the fields', async () => {
-    const { fetch, calls } = fakeGraph({ 'POST /me/sendMail': { _status: 202 } });
+    const { fetch, calls } = fakeGraph({ 'POST /me/messages': { id: 'D1', internetMessageId: '<d1@example.com>' }, 'POST /me/messages/D1/send': { _status: 202 } });
     const g = graphMail({ fetch, token: mint });
     await g.send(target, { to: 'c@example.com, e@example.org', subject: 'Yo', body: 'text' }, ctx);
     const sent = calls[0];
     assert.equal(sent.method, 'POST');
-    assert.deepEqual(sent.body.message.toRecipients.map((r) => r.emailAddress.address), ['c@example.com', 'e@example.org']);
-    assert.equal(sent.body.message.body.contentType, 'html', 'the Markdown body goes as HTML');
-    assert.match(sent.body.message.body.content, /<p>text<\/p>/);
-    assert.equal(sent.body.message.attachments, undefined, 'no attachments key without a file');
+    assert.deepEqual(sent.body.toRecipients.map((r) => r.emailAddress.address), ['c@example.com', 'e@example.org']);
+    assert.equal(sent.body.body.contentType, 'html', 'the Markdown body goes as HTML');
+    assert.match(sent.body.body.content, /<p>text<\/p>/);
+    assert.equal(sent.body.attachments, undefined, 'no attachments key without a file');
 });
 
-test('a 202 with an empty body (sendMail) is a success, not a JSON-parse crash', async () => {
+test('a 202 with an empty body (the send) is a success, not a JSON-parse crash', async () => {
     // Real fetch throws "Unexpected end of JSON input" on .json() of an empty 202.
-    const fetch = async () => ({ ok: true, status: 202, text: async () => '', json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } });
+    const fetch = async (url) => (url.endsWith('/send') ? { ok: true, status: 202, text: async () => '', json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } }
+        : { ok: true, status: 201, text: async () => JSON.stringify({ id: 'D1', internetMessageId: '<d1@example.com>' }), json: async () => ({ id: 'D1', internetMessageId: '<d1@example.com>' }) });
     const g = graphMail({ fetch, token: mint });
     const r = await g.send(target, { to: 'x@example.com', subject: 'S', body: 'b' }, ctx);
     assert.match(r.text, /[Ss]ent/, 'the send reports success, the empty body does not crash it');
 });
 
 test('send joins a file as a Graph fileAttachment when given one', async () => {
-    const { fetch, calls } = fakeGraph({ 'POST /me/sendMail': { _status: 202 } });
+    const { fetch, calls } = fakeGraph({ 'POST /me/messages': { id: 'D1', internetMessageId: '<d1@example.com>' }, 'POST /me/messages/D1/send': { _status: 202 } });
     const g = graphMail({ fetch, token: mint });
     await g.send(target, { to: 'c@example.com', subject: 'Yo', body: 'text', attach: 'SGVsbG8=', attachName: 'note.txt' }, ctx);
-    const att = calls[0].body.message.attachments;
+    const att = calls[0].body.attachments;
     assert.equal(att.length, 1);
     assert.equal(att[0]['@odata.type'], '#microsoft.graph.fileAttachment');
     assert.equal(att[0].name, 'note.txt');
@@ -107,10 +108,10 @@ test('send joins a file as a Graph fileAttachment when given one', async () => {
 });
 
 test('send joins SEVERAL files (attachments array), none dropped', async () => {
-    const { fetch, calls } = fakeGraph({ 'POST /me/sendMail': { _status: 202 } });
+    const { fetch, calls } = fakeGraph({ 'POST /me/messages': { id: 'D1', internetMessageId: '<d1@example.com>' }, 'POST /me/messages/D1/send': { _status: 202 } });
     const g = graphMail({ fetch, token: mint });
     const r = await g.send(target, { to: 'c@example.com', subject: 'Yo', body: 't', attachments: [{ name: 'a.html', bytes: 'QUJD' }, { name: 'b.html', bytes: 'REVG' }] }, ctx);
-    const att = calls[0].body.message.attachments;
+    const att = calls[0].body.attachments;
     assert.equal(att.length, 2, 'both files are attached, not just the last');
     assert.deepEqual(att.map((x) => x.name), ['a.html', 'b.html']);
     assert.match(r.text, /a\.html.*b\.html/, 'the result lists both');
@@ -194,10 +195,10 @@ test('Microsoft: a reply whose draft cannot be finished leaves no half-made draf
 });
 
 test('Microsoft: a sent mail carries a mark of its own (X-Tether-Ref) and is handed back to be watched; seen/starred are read/flagged', async () => {
-    const f = fakeGraph({ 'POST /me/sendMail': { _status: 202 }, 'PATCH /me/messages/M': {} });
+    const f = fakeGraph({ 'POST /me/messages': { id: 'D1', internetMessageId: '<d1@example.com>' }, 'POST /me/messages/D1/send': { _status: 202 }, 'PATCH /me/messages/M': {} });
     const g = graphMail({ fetch: f.fetch, token: mint });
     const r = await g.send(target, { to: 'c@example.com', cc: 'd@example.com', subject: 'Devis', body: 'b' }, ctx);
-    const ref = f.calls[0].body.message.internetMessageHeaders[0];
+    const ref = f.calls[0].body.internetMessageHeaders[0];
     assert.equal(ref.name, 'X-Tether-Ref');
     assert.deepEqual(r.watch, { id: ref.value, to: ['c@example.com', 'd@example.com'], subject: 'Devis', from: undefined });
     await g.flag(target, { uid: 'M', flag: 'starred' }, ctx);
@@ -211,11 +212,11 @@ test('a 401 says to reconnect (scope may be missing)', async () => {
 });
 
 test('send with format "text" keeps the body as written; bcc goes as bccRecipients', async () => {
-    const { fetch, calls } = fakeGraph({ 'POST /me/sendMail': { _status: 202 } });
+    const { fetch, calls } = fakeGraph({ 'POST /me/messages': { id: 'D1', internetMessageId: '<d1@example.com>' }, 'POST /me/messages/D1/send': { _status: 202 } });
     const g = graphMail({ fetch, token: mint });
     await g.send(target, { to: 'c@example.com', bcc: 'h@example.com', subject: 'Yo', body: '**as is**', format: 'text' }, ctx);
-    assert.deepEqual(calls[0].body.message.body, { contentType: 'text', content: '**as is**' });
-    assert.deepEqual(calls[0].body.message.bccRecipients.map((r) => r.emailAddress.address), ['h@example.com']);
+    assert.deepEqual(calls[0].body.body, { contentType: 'text', content: '**as is**' });
+    assert.deepEqual(calls[0].body.bccRecipients.map((r) => r.emailAddress.address), ['h@example.com']);
 });
 
 test('send with draft keeps it in Drafts, never sends', async () => {
@@ -351,4 +352,22 @@ test('16-11: list, search and read also hand the mail as data (unread, files, th
     assert.deepEqual(m.attachments, [{ name: 'devis.pdf', type: 'application/pdf', size: 4096 }]);
     assert.equal(m.cut, false);
     assert.doesNotMatch(r.text, /"message"/);
+});
+
+test('a mail sent now gives its ref (by its Message-ID), so the chat offers to open it; a reply too (18-12)', async () => {
+    const f = fakeGraph({ 'POST /me/messages': { id: 'D1', internetMessageId: '<d1@example.com>' }, 'POST /me/messages/D1/send': { _status: 202 },
+        'POST /me/messages/O1/createReply': { id: 'R1', internetMessageId: '<r1@example.com>', toRecipients: [{ emailAddress: { address: 'c@example.com' } }], body: { content: '<html><body>q</body></html>' } },
+        'PATCH /me/messages/R1': {}, 'POST /me/messages/R1/send': { _status: 202 } });
+    const g = graphMail({ fetch: f.fetch, token: mint }); const t = { ...target, id: 'ms' };
+    const r = await g.send(t, { to: 'c@example.com', subject: 'Devis', body: 'b' }, ctx);
+    assert.match(decodeURIComponent(r.ref ?? ''), /d1@example\.com/, 'its ref, by its Message-ID');
+    assert.match(r.text, /accepted by Microsoft; ref: /);
+    assert.ok(f.calls.some((c) => c.path === '/me/messages/D1/send'), 'sent from its draft');
+    const back = await g.reply(t, { uid: 'O1', body: 'ok' }, ctx);
+    assert.match(decodeURIComponent(back.ref ?? ''), /r1@example\.com/, 'a reply\'s ref too');
+});
+
+test('a send refused after the draft: said, the prepared message left in Drafts', async () => {
+    const f = fakeGraph({ 'POST /me/messages': { id: 'D1', internetMessageId: '<d1@example.com>' }, 'POST /me/messages/D1/send': { _status: 400, error: { message: 'refused' } } });
+    await assert.rejects(() => graphMail({ fetch: f.fetch, token: mint }).send(target, { to: 'c@example.com', subject: 'S', body: 'b' }, ctx), /Drafts/);
 });

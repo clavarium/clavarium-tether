@@ -135,7 +135,8 @@ test('a mail Microsoft sent that comes back: found by its own mark in the return
     const fetch = async (url, o = {}) => {
         if (url.includes('oauth2') || url.includes('login.microsoftonline')) return new Response(JSON.stringify({ access_token: 'A', expires_in: 3600 }), { status: 200 });
         const path = url.replace('https://graph.microsoft.com/v1.0', '');
-        if (path === '/me/sendMail') { ref = JSON.parse(o.body).message.internetMessageHeaders[0].value; return new Response(null, { status: 202 }); }
+        if (path === '/me/messages' && o.method === 'POST') { ref = JSON.parse(o.body).internetMessageHeaders[0].value; return Response.json({ id: 'D9', internetMessageId: '<d9@example.com>' }); }
+        if (path === '/me/messages/D9/send') return new Response(null, { status: 202 });
         if (path.startsWith('/me/mailFolders/inbox/messages')) return Response.json({ value: [{ id: 'N1', subject: 'Undeliverable: Devis', from: { emailAddress: { address: 'postmaster@example.org' } } }, { id: 'N2', subject: 'Lunch', from: { emailAddress: { address: 'bob@example.com' } } }] });
         if (path === '/me/messages/N1/$value') return new Response(dsn('<other@x>', 'bob@example.com').replace('Subject: Devis', `Subject: Devis\r\nX-Tether-Ref: ${ref}`));
         return new Response('{}', { status: 404 });
@@ -143,7 +144,7 @@ test('a mail Microsoft sent that comes back: found by its own mark in the return
     const conn = mail({ fetch });
     const h = hostOf(MS, clock); conn.wake(h.hand);
     const r = await conn.run('mail.send', MS, { to: 'bob@example.com', subject: 'Devis', body: 'b' }, { ...ctx(), secret: async () => 'REFRESH' });
-    assert.match(r.text, /accepted by Microsoft\)\. Tether watches/);
+    assert.match(r.text, /accepted by Microsoft[^)]*\)\. Tether watches/);
     clock.t += 3 * 60_000; await conn.tick();
     assert.equal(h.notices.length, 1); assert.equal(h.notices[0].kind, 'mail.bounced');
     assert.match(h.notices[0].text, /bob@example\.com was NOT delivered/);
