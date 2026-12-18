@@ -91,7 +91,7 @@ what each target accepts in its list of targets (`tether`). The keeper:
 
 1. checks it against the list (`server/settings.mjs`): an item and fields it has; a size written 4G, 512M or 1.5T;
    a number or a size between two `steps` put on the next one up; out of bounds, refused with the bounds; `for` one
-   of the item's `durations` (absent: for good);
+   of the item's `durations` (absent: the first it lists -- its default);
 2. asks the connector's `review`, when it has one: a `problem` refuses it at once, with that sentence;
 3. opens a request, `verb: 'propose'`, its `card` `{ kind: 'propose', item, label, values, for?, fields: [{ id, label,
    now?, after }] }` (`values` as checked: what `run` will be given) -- at ANY level the agent has on the target, even `free`: a setting is always a person's yes. `always`

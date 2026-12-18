@@ -61,6 +61,10 @@ test('a proposal is checked against it: steps snap up, bounds refuse, unknown fi
     assert.throws(() => checkProposal(s, 'oven', { x: 1 }), /accepts climate, storage, door/);
     assert.throws(() => checkProposal(s, 'storage', {}), /needs disk/);
     assert.deepEqual(checkProposal(s, 'door', { who: 'Ann' }), { item: 'door', values: { who: 'Ann' }, for: '1h' });
+    /* The first duration listed is the default, 'always' among them or not. */
+    const kept = schemaOf([{ id: 'door', fields: [{ id: 'who', type: 'text' }], durations: ['1d', 'always'] }]);
+    assert.equal(checkProposal(kept, 'door', { who: 'Ann' }).for, '1d');
+    assert.equal(checkProposal(kept, 'door', { who: 'Ann' }, 'always').for, 'always');
     assert.throws(() => checkProposal(s, 'door', { who: 'Ann' }, 'always'), /one of 1h, 1d/);
     assert.throws(() => checkProposal(s, 'climate', { fan: 'low' }, '1d'), /not given for a while/);
     assert.equal(sizeMb('1.5G'), 1536);

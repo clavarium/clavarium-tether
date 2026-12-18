@@ -7,7 +7,7 @@
  *
  *   { id, label, description,                 an item: its id (letters, digits, - _), a few words, one line
  *     fields: [{ id, label, type, unit?, min?, max?, steps?, values?, required? }],
- *     durations?: ['1h', '1d', 'always'] }    how long it may be given for (absent: for good)
+ *     durations?: ['1h', '1d', 'always'] }    how long it may be given for (the first is the default)
  *
  *   type  'size'    a size, written 4G, 512M, 1.5T or a bare number in `unit` (MB or GB); kept in `unit`
  *         'number'  a whole number
@@ -102,7 +102,7 @@ export function checkProposal(schema, item, values, duration) {
     if (!Object.keys(out).length) no(`say what to change: ${it.fields.map((f) => f.id).join(', ')}`);
     let length;
     if (it.durations) {
-        length = duration === undefined || duration === null || duration === '' ? (it.durations.includes('always') ? 'always' : it.durations[0]) : oneLine(duration, 10);
+        length = duration === undefined || duration === null || duration === '' ? it.durations[0] : oneLine(duration, 10);
         if (!it.durations.includes(length)) no(`for: one of ${it.durations.join(', ')}`);
     } else if (duration !== undefined && duration !== null && duration !== '' && duration !== 'always') no(`${it.id} is not given for a while: leave "for" out`);
     return { item: it.id, values: out, ...(length ? { for: length } : {}) };
