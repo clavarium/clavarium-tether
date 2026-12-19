@@ -250,6 +250,8 @@ export const TOOLS = [
     tool('voicebox-listen', { target: TARGET, url: S('the http(s) address of the sound'), name: S('what it is, said in the journal: "France Inter"'), why: WHY }, ['target', 'url']),
     tool('voicebox-speak', { target: TARGET, text: S('the sentence, the device\'s call first'), why: WHY }, ['target', 'text']),
     tool('voicebox-stop', { target: TARGET, why: WHY }, ['target']),
+    tool('voicebox-cast-find', { target: TARGET }, ['target']),
+    tool('voicebox-cast', { target: TARGET, device: S('its id, from voicebox-cast-find'), path: S('a file of this machine: a picture, a video or a sound (20 MB at most)'), url: S('or an http(s) address the device fetches itself (a public picture, video, sound or stream)'), type: S('image, video or audio; or its exact type (image/png, video/mp4, audio/mpeg): found from the file when left out'), why: WHY }, ['target', 'device']),
     tool('voicebox-update', { target: TARGET, path: S('the program image, a file of this machine'), version: S('its version, said in the journal'), why: WHY }, ['target', 'path']),
     tool('device-flash', { target: TARGET, path: S('the firmware image to write at address 0, a file of this machine (for an ESP32: the merged .bin)'), name: S('what the device is called, shown to the person'), room: S('where it goes, e.g. Living room: its name once paired'), pair: { type: 'boolean', description: 'true: once on the Wi-Fi, the device is paired with the application whose page flashed it (a voice box)' }, wifi: { type: 'boolean', description: 'false: flash only, no Wi-Fi asked' }, why: WHY }, ['target', 'path']),
     tool('contacts-attach', { target: TARGET, id: S('the contact id from a list'), attach: S('the photo as base64 bytes'), attachName: S('the file name, optional'), why: WHY }, ['target', 'id', 'attach']),
@@ -325,7 +327,7 @@ export function serve(dir, { input = process.stdin, output = process.stdout, wai
             const what = asked(name, a);
             if (!what) return reply(m.id, undefined, { code: -32601, message: `no tool ${name}` });
             /* A file handed over (a firmware): copied from the agent's machine into its folder's files/, where the keeper takes it. */
-            if (['device.flash', 'voicebox.update', 'voicebox.play', 'browser.upload'].includes(what[0]) && what[1].path !== undefined) {
+            if (['device.flash', 'voicebox.update', 'voicebox.play', 'voicebox.cast', 'browser.upload'].includes(what[0]) && what[1].path !== undefined) {
                 if (what[0] === 'browser.upload' && what[1].name === undefined) what[1].name = String(what[1].path).split('/').pop();
                 try {
                     const bytes = readFileSync(resolve(String(what[1].path)));

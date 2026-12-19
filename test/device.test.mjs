@@ -136,3 +136,35 @@ test('a voice box updated with a program image the agent hands over', async () =
     assert.equal((await k.act('voicebox.update', { target: 'box-salon', version: '0.1.4', image: Buffer.from([0xe9, 1, 2]).toString('base64') }, BOT)).text, 'installed');
     assert.deepEqual(got, [['voicebox.update', '0.1.4', 3]]);
 });
+
+/* Casting (19-12): what a box can cast to is read, at any level that reads; showing or playing on one is an act, asked
+   of a person where the level says so -- the same rights as the box's other verbs. A file, or an address; never both. */
+test('a voice box casts: its devices read freely, a cast asked where the level says, a file or a url', async () => {
+    const got = [];
+    const voicebox = { run: async (verb, t, a) => { got.push([verb, a.device ?? null, a.url ?? (a.image ? Buffer.from(a.image, 'base64').length : null), a.type ?? null]); return { text: 'ok' }; } };
+    const asked = [];
+    const k = keeper(tmp(), { connectors: { voicebox }, ask: (r) => { asked.push(r); return undefined; } });
+    k.store.putTarget({ id: 'box-salon', title: 'Voice box Salon', kind: 'voicebox', connector: 'voicebox', config: { box: 'b-1' } });
+    k.store.grant('box-salon', BOT.id, 'watch');
+    assert.equal((await k.act('voicebox.cast-find', { target: 'box-salon' }, BOT)).text, 'ok', 'a search only reads');
+    assert.equal((await k.act('voicebox.cast', { target: 'box-salon', device: 'tv-1', url: 'https://example.org/a.jpg', type: 'image' }, BOT)).ok, false, 'watch: no cast');
+    k.store.grant('box-salon', BOT.id, 'propose');
+    const p = k.act('voicebox.cast', { target: 'box-salon', device: 'tv-1', url: 'https://example.org/a.jpg', type: 'image', why: 'The photo asked for.' }, BOT);
+    await tick();
+    assert.equal(asked.length, 1, 'a person is asked');
+    assert.equal(got.length, 1, 'nothing cast before a yes');
+    const [req] = k.approvals();
+    assert.match(req.detail, /cast to tv-1: https:\/\/example\.org\/a\.jpg, image/);
+    k.decide(req.id, 'yes', ME);
+    assert.equal((await p).text, 'ok');
+    k.store.grant('box-salon', BOT.id, 'free');
+    await k.act('voicebox.cast', { target: 'box-salon', device: 'nest-1', image: Buffer.from('ID3abc').toString('base64') }, BOT);
+    assert.deepEqual(got, [['voicebox.cast-find', null, null, null], ['voicebox.cast', 'tv-1', 'https://example.org/a.jpg', 'image'], ['voicebox.cast', 'nest-1', 6, null]]);
+    for (const bad of [{ device: 'tv-1' }, { url: 'https://example.org/a.jpg', type: 'image' }, { device: 'tv-1', url: 'file:///etc/passwd', type: 'image' },
+        { device: 'tv-1', url: 'https://example.org/a', type: 'text/html' }, { device: 'tv-1', url: 'https://example.org/a.mp4' },
+        { device: 'tv-1', url: 'https://example.org/a.jpg', type: 'image', image: 'AAAA' }]) {
+        assert.equal((await k.act('voicebox.cast', { target: 'box-salon', ...bad }, BOT)).ok, false, JSON.stringify(bad));
+    }
+    assert.equal(got.length, 3, 'nothing refused reached the box');
+    assert.deepEqual(cardOf('voicebox.cast', { device: 'tv-1', url: 'https://example.org/a.jpg', type: 'image' }), { kind: 'voicebox', action: 'cast', device: 'tv-1', url: 'https://example.org/a.jpg', type: 'image' });
+});
