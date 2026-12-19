@@ -18,6 +18,10 @@ SSH, browser tabs, an online folder. On each, the agent has a level:
     tether files web read ~/site/index.html
     tether open web; tether type web "top" --enter; tether read web
 
+A host may also let an agent PROPOSE a change of one of its own settings -- a machine's memory, an access for
+a day: `tether propose TARGET ITEM field=value --why "..."`. The target lists what it accepts and its bounds;
+a person always says yes or no; only then the host applies it (docs/protocol.md, "A setting proposed").
+
 Each command says how it is used: `tether mail send --help` (or `tether help mail send`).
 
 A call that waits shows the person the exact command and the agent's one

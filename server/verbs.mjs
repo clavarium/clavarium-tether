@@ -38,6 +38,9 @@ export const VERBS = Object.freeze({
     /* Autonomy for a while (leases.mjs): asked once of a person; ended by the agent when it is done. */
     lease: { reads: true, kinds: null, needs: ['why', 'minutes', 'estimate', 'lines'] },
     'lease.end': { reads: true, kinds: null, needs: [] },
+    /* A change of one of the host's own settings, proposed (settings.mjs): checked against what the target accepts,
+       always asked of a person, applied by its connector once approved -- whatever the agent's level on it. */
+    propose: { reads: true, kinds: null, needs: ['target', 'item', 'values', 'why'] },
     /* Opening a terminal changes nothing: on a machine it joins its one shared console (console.mjs), which an
        agent at watch reads too. Typing in it acts. */
     'terminal.open': { reads: true, kinds: SHELLS, needs: [] },
@@ -349,6 +352,15 @@ export function check(verb, a = {}) {
         case 'withdraw': str('id', 100); str('reason', 300); break;
         case 'lease': num('minutes'); num('estimate'); if (Array.isArray(a.lines)) out.lines = a.lines.slice(0, 50); break;
         case 'lease.end': break;
+        case 'propose': {
+            out.target = oneLine(a.target, 100); if (!out.target) no('say which target');
+            str('item', 40);
+            const v = a.values ?? {};
+            if (!v || typeof v !== 'object' || Array.isArray(v)) no('values is an object: {"field": "value"}');
+            out.values = Object.fromEntries(Object.entries(v).slice(0, 12).map(([k, x]) => [oneLine(k, 40), typeof x === 'number' ? x : oneLine(x, 200)]));
+            if (a.for !== undefined && a.for !== null && a.for !== '') str('for', 10);
+            break;
+        }
         case 'notices': if (a.all === true || a.all === 'true') out.all = true; break;
         case 'calendar.list': str('from', 64); str('to', 64); str('category', 200); str('calendar', 1024); break;
         case 'calendar.category-add': str('name', 200); str('color', 40); break;
@@ -388,6 +400,7 @@ export function check(verb, a = {}) {
  * journal keeps. A file's content is never in it: its size is. */
 export function detail(verb, a = {}) {
     switch (verb) {
+        case 'propose': return `${a.item} ${Object.entries(a.values ?? {}).map(([k, v]) => `${k}=${v}`).join(' ')}${a.for ? ` for ${a.for}` : ''}`.trim();
         case 'terminal.run': return a.command;
         case 'terminal.type': return `${a.text}${a.enter ? '⏎' : ''}`;
         case 'terminal.open': case 'terminal.read': return '';

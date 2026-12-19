@@ -170,7 +170,7 @@ const TAB = { type: 'number', description: 'which granted tab (its id from brows
 const DELAY = { type: 'number', description: 'pause between the steps, in ms (0-2000); short, a little random, by default' };
 /* Each with its MCP annotations (11-11, MCP review): a tool that only reads says so (readOnlyHint), the others
    that they may change things and reach outside -- the spec's defaults, said plainly. The keeper still decides. */
-const annotationsOf = (name) => (name === 'withdraw' || name.startsWith('lease') ? { readOnlyHint: false, destructiveHint: false, openWorldHint: false } : name === 'targets' || name === 'pending' || name === 'notices' || reads(name.replace('-', '.'))
+const annotationsOf = (name) => (name === 'withdraw' || name === 'propose' || name.startsWith('lease') ? { readOnlyHint: false, destructiveHint: false, openWorldHint: false } : name === 'targets' || name === 'pending' || name === 'notices' || reads(name.replace('-', '.'))
     ? { readOnlyHint: true, openWorldHint: false } : { readOnlyHint: false, destructiveHint: !/^(mail-send|mail-reply|mail-forward|calendar-create|contacts-create|files-write|terminal-open|terminal-type|browser-open|browser-click|browser-type|browser-key|browser-scroll|browser-drag|voicebox-)/.test(name), openWorldHint: true });
 /* Its description is the verb's one text (server/help.mjs, VERBS): the same as `tether KIND VERB --help` says. */
 const tool = (name, properties = {}, required = []) => ({ name, description: textOfTool(name), inputSchema: { type: 'object', properties, required }, annotations: annotationsOf(name) });
@@ -185,6 +185,11 @@ export const TOOLS = [
         lines: { type: 'array', items: { type: 'object', properties: { target: TARGET, actions: { type: 'array', items: { type: 'string' } }, scope: S('optional: a path, a command, a site, a mail folder, or addresses and domains') }, required: ['target', 'actions'] } },
     }, ['why', 'minutes', 'estimate', 'lines']),
     tool('lease-end'),
+    tool('propose', {
+        target: TARGET, item: S('the setting, as the target lists it (targets)'),
+        values: { type: 'object', description: 'its fields and their new values: {"memory": "4G"}; a size as 4G, 512M or 1.5T', additionalProperties: { type: ['string', 'number'] } },
+        for: S('how long, when the item may be given for a while: 15m, 1h, 4h, 1d, 7d, 30d or always'), why: WHY,
+    }, ['target', 'item', 'values', 'why']),
     tool('terminal-open', { target: TARGET, why: WHY }, ['target']),
     tool('terminal-read', { target: TARGET, lines: { type: 'number', description: 'how many lines back (40 by default)' } }, ['target']),
     tool('terminal-type', { target: TARGET, text: { type: 'string' }, enter: { type: 'boolean', description: 'press Enter after' }, why: WHY }, ['target', 'text']),
