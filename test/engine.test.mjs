@@ -8,6 +8,8 @@ import { check, detail, VERBS, reads } from '../server/verbs.mjs';
 import { openStore } from '../server/store.mjs';
 import { openJournal, hide } from '../host/journal.mjs';
 import { approvals } from '../host/approvals.mjs';
+/* A result waited for, with a time limit: a busy machine is slower, never wrong (19-12). */
+const until = async (fn, ms = 5000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) return v; await new Promise((r) => setTimeout(r, 10)); } };
 import { keeper } from '../host/keeper.mjs';
 import { local } from '../host/connectors/local.mjs';
 import { ask, asked, TOOLS } from '../server/mcp.mjs';
@@ -357,7 +359,7 @@ test('through the folder: the agent waits while a person decides, then gets the 
         let heldUntil = null;
         const p = ask(side, 'terminal.run', { target: 'web', command: 'ls' }, { wait: 2000, every: 10, onHeld: (u) => { heldUntil = u; } });
         while (!k.approvals().length) await new Promise((r) => setTimeout(r, 10));
-        await new Promise((r) => setTimeout(r, 50));
+        await until(() => heldUntil);
         assert.ok(heldUntil, 'the agent was told it waits for a person');
         const rid = k.approvals()[0].id;
         k.decide(rid, 'yes', ME);
@@ -601,7 +603,9 @@ test('an act that runs long: the agent keeps waiting, is told it may have been d
     const timer = setInterval(() => k.pump(), 10);
     try {
         const p = ask(side, 'terminal.run', { target: 'web', command: 'make' }, { wait: 150, every: 10 });
+        const running = () => { try { return readFileSync(join(side, 'answers.jsonl'), 'utf8').includes('"running":true'); } catch { return false; } };
         await new Promise((r) => setTimeout(r, 300));
+        await until(running);
         release();
         const r = await p;
         assert.equal(r.ok, true, 'past the first wait, the running act is still waited for');
@@ -612,8 +616,9 @@ test('an act that runs long: the agent keeps waiting, is told it may have been d
         /* it never answers within its hold: the agent is told it may have been done, never "nothing was done" */
         writeFileSync(join(side, 'answers.jsonl'), '');
         const { ask: askIt } = await import('../server/mcp.mjs');
+        const before = readFileSync(join(side, 'asks.jsonl'), 'utf8').trim().split('\n').length;
         const p2 = askIt(side, 'terminal.run', { target: 'web', command: 'make' }, { wait: 150, grace: 50, every: 10 });
-        await new Promise((r) => setTimeout(r, 100));
+        await until(() => readFileSync(join(side, 'asks.jsonl'), 'utf8').trim().split('\n').length > before);
         const asks = readFileSync(join(side, 'asks.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
         appendFileSync(join(side, 'answers.jsonl'), `${JSON.stringify({ ask: asks.at(-1).id, held: true, running: true, until: new Date(Date.now() + 50).toISOString() })}\n`);
         clearInterval(timer);
@@ -663,6 +668,8 @@ test('loop 28: an ask taken late is marked taken at once, so its agent keeps wai
         let heldUntil = null;
         const p = ask(side, 'terminal.run', { target: 'web', command: 'ls' }, { wait: 100, every: 10, onHeld: (u) => { heldUntil = u; } });
         while (!k.approvals().length) await new Promise((r) => setTimeout(r, 10));
+        /* the person decides once the agent has been told to wait for them (on a busy machine, deciding at once could answer before it reads it) */
+        await until(() => heldUntil);
         k.decide(k.approvals()[0].id, 'yes', ME);
         const r = await p;
         assert.equal(r.ok, true, 'never "nobody keeps these targets" while the card was being made');
