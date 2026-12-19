@@ -572,14 +572,17 @@ test('"to reconnect" told to its AIs only if it holds: refused a moment (a start
         await k.refresh('chat').catch(() => {});
         assert.equal(k.store.target('chat').catalog.needs, 'reconnect');
         good = 'tok-1'; canRefresh = true;
-        await new Promise((r) => setTimeout(r, 600));
+        /* Waited for, not timed: a busy machine is slower, never wrong (19-12: a fixed 600 ms, the keeper's run under load). */
+        await until(() => k.store.target('chat').catalog.needs === undefined, 5000).catch(() => {});
         assert.equal(k.store.target('chat').catalog.needs, undefined, 'listed again fine');
+        /* nothing said: still nothing well past the confirmation (150 ms) */
+        await new Promise((r) => setTimeout(r, 450));
         assert.equal(told(), 0, 'its AI told nothing');
         /* for good: told once, after the confirmation */
         canRefresh = false; good = 'tok-y';
         await k.refresh('chat').catch(() => {});
         assert.equal(told(), 0, 'not at once');
-        await new Promise((r) => setTimeout(r, 600));
+        await until(() => told() >= 1, 5000).catch(() => {});
         assert.equal(told(), 1, 'told once it held');
     } finally { await k.close(); await s.close(); }
 });
