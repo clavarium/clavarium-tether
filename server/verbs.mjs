@@ -24,6 +24,9 @@ export const PATH_MAX = 1000;
 /* A file set on a page's file input (browser.upload). */
 export const UPLOAD_MAX = 25 * 1024 * 1024;
 export const IMAGE_B64_MAX = Math.ceil(16 * 1024 * 1024 / 3) * 4;
+/* What a voice box casts: a file of 20 MB at most, of a kind or an exact type the device plays. */
+export const CAST_B64_MAX = Math.ceil(20 * 1024 * 1024 / 3) * 4;
+const CAST_TYPE = /^(image|video|audio)(\/[a-z0-9.+-]{1,60})?$/;
 export const WHY_MAX = 300;
 /* The arguments of an external tool, as JSON: refused whole above this, never cut. */
 export const TOOL_ARGS_MAX = 100_000;
@@ -81,6 +84,9 @@ export const VERBS = Object.freeze({
     'voicebox.listen': { reads: false, kinds: ['voicebox'], needs: ['url'] },
     'voicebox.stop': { reads: false, kinds: ['voicebox'], needs: [] },
     'voicebox.speak': { reads: false, kinds: ['voicebox'], needs: ['text'] },
+    /* What it can cast to on its Wi-Fi (screens, speakers, groups), and something shown or played on one of them. */
+    'voicebox.cast-find': { reads: true, kinds: ['voicebox'], needs: [] },
+    'voicebox.cast': { reads: false, kinds: ['voicebox'], needs: ['device'] },
     'screen.shot': { reads: true, kinds: ['screen'], needs: [] },
     'screen.move': { reads: false, kinds: ['screen'], needs: ['x', 'y'] },
     'screen.click': { reads: false, kinds: ['screen'], needs: [] },
@@ -261,6 +267,22 @@ export function check(verb, a = {}) {
             out.image = b64;
             break;
         }
+        case 'voicebox.cast-find': break;
+        case 'voicebox.cast': {
+            str('device', 200);
+            if (!out.device) no('device: its id, from voicebox-cast-find');
+            const t = oneLine(a.type, 100).toLowerCase();
+            if (t && !CAST_TYPE.test(t)) no('type: image, video or audio (or its exact type, e.g. image/png, video/mp4, audio/mpeg)');
+            if (t) out.type = t;
+            const b64 = String(a.image ?? '').replace(/\s+/g, '');
+            const u = String(a.url ?? '').trim();
+            if (b64 && u) no('give a file (path) or a url, not both');
+            if (b64) { if (b64.length > CAST_B64_MAX) no(`the file is too large (${Math.round(b64.length * 3 / 4 / 1024 / 1024)} MB; 20 MB at most) -- give a url instead`); out.image = b64; }
+            else if (u) { if (!/^https?:\/\/[^\s]{3,500}$/.test(u)) no('url: an http(s) address under 500 characters, one the device can fetch'); out.url = u; }
+            else no('give what to show: a file of your machine (path) or an http(s) url');
+            if (!out.type && !out.image) no('type: image, video or audio');
+            break;
+        }
         case 'voicebox.update': {
             str('version', 40);
             const b64 = String(a.image ?? '').replace(/\s+/g, '');
@@ -423,6 +445,8 @@ export function detail(verb, a = {}) {
         case 'voicebox.stop': return 'stop what it plays';
         case 'voicebox.speak': return `say aloud: ${a.text ?? ''}`;
         case 'voicebox.play': return `a sound (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`;
+        case 'voicebox.cast-find': return 'what it can cast to';
+        case 'voicebox.cast': return `cast to ${a.device ?? ''}: ${a.url ?? `a file (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`}${a.type ? `, ${a.type}` : ''}`;
         case 'voicebox.update': return `firmware ${a.version ?? ''} (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`.replace('  ', ' ');
         case 'device.flash': return `${a.name ? `${a.name}: ` : ''}${a.image !== undefined ? `${Math.round(String(a.image).length * 3 / 4 / 1024)} KB` : a.firmware}${a.pair ? ', then paired' : ''}`;
         case 'screen.move': return `${a.x},${a.y}`;
