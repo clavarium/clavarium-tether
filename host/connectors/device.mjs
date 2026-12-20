@@ -17,14 +17,18 @@
  *                   whose page runs the job (the page knows how; args.room names the room)
  *   args.app        { url, room, code }: or what the device joins, given outright
  *
+ * `device.log` is the same, read-only: args.seconds (5 to 120), args.name; the page gives back
+ * the journal text (the last 200 lines, 24 KB at most), masked again here before the agent gets it.
+ *
  * Not run within JOB_MINUTES: refused, nothing was done.
  */
 import { randomUUID, createHash } from 'node:crypto';
 import { no, oneLine } from '../../server/verbs.mjs';
+import { SECONDS, SECONDS_DEFAULT, journal } from '../../ui/device-log.js';
 
 export const JOB_MINUTES = 30;
 export const IMAGE_MAX = 16 * 1024 * 1024;
-export const MODULES = Object.freeze({ 'device.flash': 'device-flash.js' });
+export const MODULES = Object.freeze({ 'device.flash': 'device-flash.js', 'device.log': 'device-log.js' });
 
 export function device({ now = () => Date.now() } = {}) {
     const jobs = new Map();
@@ -43,18 +47,23 @@ export function device({ now = () => Date.now() } = {}) {
             name: oneLine(a.name ?? '', 60) || undefined, wifi: a.wifi !== false, ...(a.pair === true ? { pair: true } : {}), ...(a.room ? { room: oneLine(a.room, 40) } : {}), ...(app ? { app } : {}) };
         return { args, image };
     };
+    const checkedLog = (a) => {
+        const n = a.seconds === undefined || a.seconds === null || a.seconds === '' ? SECONDS_DEFAULT : Number(a.seconds);
+        if (!Number.isInteger(n) || n < SECONDS[0] || n > SECONDS[1]) no(`seconds is a whole number from ${SECONDS[0]} to ${SECONDS[1]}`);
+        return { args: { seconds: n, name: oneLine(a.name ?? '', 60) || undefined }, image: null };
+    };
     return {
         run(verb, t, a, ctx) {
             const module = MODULES[verb];
             if (!module) no(`${verb} is not a device verb`);
-            const { args, image } = checked(a);
+            const { args, image } = verb === 'device.log' ? checkedLog(a) : checked(a);
             const id = randomUUID();
             ctx?.hold?.(new Date(now() + JOB_MINUTES * 60_000).toISOString());
             return new Promise((resolve, reject) => {
                 const timer = setTimeout(() => { jobs.delete(id); reject(new Error(`nobody ran it in a browser within ${JOB_MINUTES} minutes: nothing was done`)); }, JOB_MINUTES * 60_000);
                 timer.unref?.();
                 jobs.set(id, { id, verb, module, target: { id: t.id, title: t.title }, agent: ctx?.agent, args, image, at: new Date(now()).toISOString(),
-                    end: (ok, text) => { clearTimeout(timer); jobs.delete(id); if (ok) resolve({ text: oneLine(text, 2000) || 'done' }); else reject(new Error(oneLine(text, 2000) || 'it failed in the browser')); } });
+                    end: (ok, text) => { clearTimeout(timer); jobs.delete(id); if (ok) resolve({ text: (verb === 'device.log' ? journal(text) : oneLine(text, 2000)) || 'done' }); else reject(new Error(oneLine(text, 2000) || 'it failed in the browser')); } });
             });
         },
         /* What waits for a browser, as a page shows it. */

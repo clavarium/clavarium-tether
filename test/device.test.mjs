@@ -168,3 +168,74 @@ test('a voice box casts: its devices read freely, a cast asked where the level s
     assert.equal(got.length, 3, 'nothing refused reached the box');
     assert.deepEqual(cardOf('voicebox.cast', { device: 'tv-1', url: 'https://example.org/a.jpg', type: 'image' }), { kind: 'voicebox', action: 'cast', device: 'tv-1', url: 'https://example.org/a.jpg', type: 'image' });
 });
+
+/* The serial journal (device.log): read in the page, read-only, masked, bounded. */
+const fakeSerial = (chunks, { endless = false } = {}) => {
+    const touched = [];
+    const enc = new TextEncoder();
+    const port = {
+        async open(o) { touched.push(['open', o.baudRate]); },
+        async close() { touched.push(['close']); },
+        async setSignals() { touched.push(['signals']); },
+        get writable() { touched.push(['writable']); throw new Error('never written to'); },
+        readable: { getReader() {
+            const q = [...chunks]; let stop;
+            return {
+                read: () => q.length ? Promise.resolve({ value: enc.encode(q.shift()), done: false })
+                    : endless ? new Promise((r) => { stop = () => r({ value: undefined, done: true }); }) : Promise.resolve({ done: true }),
+                async cancel() { stop?.(); }, releaseLock() {},
+            };
+        } },
+    };
+    return { serial: { requestPort: async () => port }, touched };
+};
+
+test('device.log: the page reads the journal, masks secrets, keeps 200 lines, writes nothing', async () => {
+    const { run } = await import('../ui/device-log.js');
+    const lines = Array.from({ length: 300 }, (_, i) => `I (${i}) box: line ${i}`);
+    lines.splice(290, 0, 'wifi: password=Hunter2 ssid=Home', '{"psk":"abc def","api_key": "K-123"}', 'token: tok_999 ok', 'cfg secret = s3cr3t', 'I (5) key_event: pressed');
+    const all = fakeSerial([lines.join('\r\n') + '\r\n']);
+    const r = await run({ seconds: 30, name: 'Salon' }, { serial: all.serial });
+    assert.equal(r.ok, true);
+    const out = r.text.split('\n');
+    assert.ok(out.length <= 200);
+    assert.equal(out.at(-1), lines.at(-1));
+    assert.ok(Buffer.byteLength(r.text) <= 24 * 1024);
+    for (const secret of ['Hunter2', 'abc def', 'K-123', 'tok_999', 's3cr3t']) assert.equal(r.text.includes(secret), false, secret);
+    assert.match(r.text, /password=⟨masqué⟩ ssid=Home/);
+    assert.match(r.text, /"psk":"⟨masqué⟩"/);
+    assert.match(r.text, /key_event: pressed/);
+    assert.deepEqual(all.touched, [['open', 115200], ['close']], 'opened at 115200, nothing written, no signal changed');
+});
+
+test('device.log: bounded by 24 KB, stops at the time given, says what failed', async () => {
+    const { run } = await import('../ui/device-log.js');
+    const big = fakeSerial([`${'x'.repeat(100)}\n`.repeat(150)]);
+    assert.ok(Buffer.byteLength((await run({ seconds: 30 }, { serial: big.serial })).text) <= 24 * 1024);
+    const slow = fakeSerial(['I (1) up\n'], { endless: true });
+    const r = await run({ seconds: 5 }, { serial: slow.serial, tick: 1 });
+    assert.deepEqual([r.ok, r.text], [true, 'I (1) up']);
+    const none = await run({ seconds: 5 }, { serial: fakeSerial([], { endless: true }).serial, tick: 1, words: { 'log-nothing': 'Rien reçu : rebranchez l\'appareil' } });
+    assert.deepEqual([none.ok, none.text], [false, 'Rien reçu : rebranchez l\'appareil']);
+    const cancelled = await run({ seconds: 5 }, { serial: { requestPort: async () => { throw Object.assign(new Error('x'), { name: 'NotFoundError' }); } }, words: { 'log-no-device': 'Aucun appareil choisi' } });
+    assert.deepEqual([cancelled.ok, cancelled.text], [false, 'Aucun appareil choisi']);
+    assert.equal((await run({ seconds: 4 }, { serial: big.serial })).ok, false);
+    assert.equal((await run({ seconds: 121 }, { serial: big.serial })).ok, false);
+});
+
+test('device.log: seconds 5 to 120 and a device target only; the answer is masked again by the keeper', async () => {
+    const k = keeper(tmp(), { connectors: { device: device() }, ask: () => undefined });
+    k.store.putTarget({ id: 'box', title: 'Voice box', kind: 'device', connector: 'device' });
+    k.store.putTarget({ id: 'mail', title: 'Mail', kind: 'mail', connector: 'device' });
+    k.store.grant('box', BOT.id, 'free'); k.store.grant('mail', BOT.id, 'free');
+    for (const seconds of [4, 121, 7.5, 'abc']) assert.equal((await k.act('device.log', { target: 'box', seconds }, BOT)).ok, false, String(seconds));
+    assert.equal((await k.act('device.log', { target: 'mail', seconds: 10 }, BOT)).ok, false, 'not a device');
+    const p = k.act('device.log', { target: 'box', name: 'Salon', why: 'Why it does not answer.' }, BOT);
+    await tick();
+    const [job] = (await k.act('state', {}, ME)).data.jobs;
+    assert.equal(job.module, 'device-log.js');
+    assert.deepEqual(job.args, { seconds: 30, name: 'Salon' });
+    await k.act('job-done', { id: job.id, ok: true, text: 'I (1) boot\nwifi pass=abc123\nI (2) up' }, ME);
+    assert.equal((await p).text, 'I (1) boot\nwifi pass=⟨masqué⟩\nI (2) up');
+    assert.deepEqual(cardOf('device.log', { seconds: 20, name: 'Salon' }), { kind: 'device', action: 'log', name: 'Salon', seconds: 20 });
+});

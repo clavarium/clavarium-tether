@@ -76,6 +76,8 @@ export const VERBS = Object.freeze({
        connector is off. See docs/protocol.md, "Plug in a screen engine". */
     /* A device plugged into a person's computer: done in that person's browser (connectors/device.mjs). */
     'device.flash': { reads: false, kinds: ['device'], needs: [] },
+    /* Its serial journal, read in that browser: nothing written to the device. */
+    'device.log': { reads: false, kinds: ['device'], needs: [] },
     /* A voice box in a room (an application's own device): its volume, an alert it sounds. */
     'voicebox.volume': { reads: false, kinds: ['voicebox'], needs: ['level'] },
     'voicebox.alert': { reads: false, kinds: ['voicebox'], needs: [] },
@@ -249,6 +251,12 @@ export function check(verb, a = {}) {
             if (a.pair === true) out.pair = true;
             if (a.wifi === false) out.wifi = false;
             if (a.app && typeof a.app === 'object') out.app = { url: oneLine(a.app.url, 200), room: oneLine(a.app.room ?? '', 40), code: oneLine(a.app.code, 20) };
+            break;
+        }
+        case 'device.log': {
+            const n = a.seconds === undefined || a.seconds === null || a.seconds === '' ? 30 : Number(a.seconds);
+            if (!Number.isInteger(n) || n < 5 || n > 120) no('seconds is a whole number from 5 to 120');
+            out.seconds = n; str('name', 60);
             break;
         }
         case 'voicebox.volume': { const n = Math.round(Number(a.level)); if (!Number.isFinite(n) || n < 0 || n > 100) no('level is a number from 0 to 100'); out.level = n; break; }
@@ -448,6 +456,7 @@ export function detail(verb, a = {}) {
         case 'voicebox.cast-find': return 'what it can cast to';
         case 'voicebox.cast': return `cast to ${a.device ?? ''}: ${a.url ?? `a file (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`}${a.type ? `, ${a.type}` : ''}`;
         case 'voicebox.update': return `firmware ${a.version ?? ''} (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`.replace('  ', ' ');
+        case 'device.log': return `${a.name ? `${a.name}: ` : ''}read its journal for ${a.seconds ?? 30} s`;
         case 'device.flash': return `${a.name ? `${a.name}: ` : ''}${a.image !== undefined ? `${Math.round(String(a.image).length * 3 / 4 / 1024)} KB` : a.firmware}${a.pair ? ', then paired' : ''}`;
         case 'screen.move': return `${a.x},${a.y}`;
         case 'screen.click': return a.x !== undefined ? `${a.x},${a.y}` : 'click';

@@ -10,7 +10,7 @@
  * handed over comes from the keeper (`job-file`); `pair(room) -> { url, code }` is the
  * host's own, for a device that pairs with it.
  */
-export const MODULES = Object.freeze(['device-flash.js']);
+export const MODULES = Object.freeze(['device-flash.js', 'device-log.js']);
 
 export async function runJob(job, { call, root = null, words = {}, pair = null } = {}) {
     if (!MODULES.includes(job?.module)) return call('job-done', { id: job?.id, ok: false, text: 'unknown module' });

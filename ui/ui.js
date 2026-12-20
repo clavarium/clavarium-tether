@@ -21,7 +21,8 @@ export const KEYS = Object.freeze(['requests', 'access', 'journal', 'nothing-wai
     'accept', 'refuse', 'always', 'always-for', 'always-under', 'level-of', 'until',
     'level-watch', 'level-propose', 'level-frame', 'level-free', 'means-watch', 'means-propose', 'means-frame', 'means-free',
     'kind-computer', 'kind-ssh', 'kind-browser', 'kind-files', 'kind-screen', 'kind-device', 'kind-voicebox',
-    'ask-terminal.run', 'ask-terminal.type', 'ask-terminal.open', 'ask-files.write', 'ask-files.move', 'ask-files.delete', 'ask-device.flash', 'ask-other', 'job', 'job-run', 'job-cancel',
+    'ask-terminal.run', 'ask-terminal.type', 'ask-terminal.open', 'ask-files.write', 'ask-files.move', 'ask-files.delete', 'ask-device.flash', 'ask-device.log', 'ask-other', 'job', 'job-run', 'job-run-device.log', 'job-cancel',
+    'log-choose', 'log-no-serial', 'log-reading', 'log-done', 'log-no-device', 'log-nothing',
     'did-yes', 'did-always', 'did-no', 'did-timeout', 'did-stopped', 'did-refused', 'did-read', 'did-rule', 'did-free', 'did-failed',
     'op-level', 'op-allow', 'op-unallow', 'op-stop', 'op-resume',
     'allowed', 'under', 'rule', 'rule-command', 'rule-path', 'add', 'cancel', 'remove', 'stop', 'stopped', 'resume', 'more', 'agent',
@@ -157,7 +158,7 @@ export function mount(root, { call, words = {}, lang = 'en', agent = null } = {}
         return h('article', { class: 'tether-card tether-wait', 'data-job': j.id },
             h('h3', {}, h('span', { class: 'tether-dot', 'aria-hidden': 'true' }), `${w('job')} · ${fill(w(`ask-${j.verb}`), { target: j.target.title })}`),
             busy ? null : h('div', { class: 'tether-buttons' },
-                h('button', { type: 'button', class: 'tether-accept', 'data-act': 'run-job', onclick: () => { void go(); } }, w('job-run')),
+                h('button', { type: 'button', class: 'tether-accept', 'data-act': 'run-job', onclick: () => { void go(); } }, words[`job-run-${j.verb}`] ?? w('job-run')),
                 h('button', { type: 'button', class: 'tether-plain', 'data-act': 'cancel-job', onclick: act('job-done', { id: j.id, ok: false, text: 'cancelled by a person' }) }, w('job-cancel'))),
             place);
     }
