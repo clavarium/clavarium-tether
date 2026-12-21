@@ -137,6 +137,21 @@ test('a voice box updated with a program image the agent hands over', async () =
     assert.deepEqual(got, [['voicebox.update', '0.1.4', 3]]);
 });
 
+test('a voice box\'s log: read at any level that reads, lines 1 to 400, only a voice box', async () => {
+    const got = [];
+    const voicebox = { run: async (verb, t, a) => { got.push([verb, t.config.box, a.lines ?? null]); return { text: 'lines' }; } };
+    const k = keeper(tmp(), { connectors: { voicebox }, ask: () => undefined });
+    k.store.putTarget({ id: 'box-salon', title: 'Voice box Salon', kind: 'voicebox', connector: 'voicebox', config: { box: 'b-1' } });
+    k.store.putTarget({ id: 'shell', title: 'Files', kind: 'files', connector: 'voicebox', config: {} });
+    k.store.grant('box-salon', BOT.id, 'watch');
+    k.store.grant('shell', BOT.id, 'free');
+    assert.equal((await k.act('voicebox.log', { target: 'box-salon' }, BOT)).text, 'lines', 'a log only reads');
+    assert.equal((await k.act('voicebox.log', { target: 'box-salon', lines: 50 }, BOT)).text, 'lines');
+    assert.equal((await k.act('voicebox.log', { target: 'shell' }, BOT)).ok, false, 'not a voice box');
+    for (const lines of [0, 401, -3, 1.5, 'abc']) assert.equal((await k.act('voicebox.log', { target: 'box-salon', lines }, BOT)).ok, false, String(lines));
+    assert.deepEqual(got, [['voicebox.log', 'b-1', null], ['voicebox.log', 'b-1', 50]]);
+});
+
 /* Casting (19-12): what a box can cast to is read, at any level that reads; showing or playing on one is an act, asked
    of a person where the level says so -- the same rights as the box's other verbs. A file, or an address; never both. */
 test('a voice box casts: its devices read freely, a cast asked where the level says, a file or a url', async () => {

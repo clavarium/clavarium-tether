@@ -250,6 +250,7 @@ export const TOOLS = [
     tool('voicebox-listen', { target: TARGET, url: S('the http(s) address of the sound'), name: S('what it is, said in the journal: "France Inter"'), why: WHY }, ['target', 'url']),
     tool('voicebox-speak', { target: TARGET, text: S('the sentence, the device\'s call first'), why: WHY }, ['target', 'text']),
     tool('voicebox-stop', { target: TARGET, why: WHY }, ['target']),
+    tool('voicebox-log', { target: TARGET, lines: { type: 'number', description: 'how many of the last lines, 1 to 400 (100 by default)' } }, ['target']),
     tool('voicebox-cast-find', { target: TARGET }, ['target']),
     tool('voicebox-cast', { target: TARGET, device: S('its id, from voicebox-cast-find'), path: S('a file of this machine: a picture, a video or a sound (20 MB at most)'), url: S('or an http(s) address the device fetches itself (a public picture, video, sound or stream)'), type: S('image, video or audio; or its exact type (image/png, video/mp4, audio/mpeg): found from the file when left out'), why: WHY }, ['target', 'device']),
     tool('voicebox-update', { target: TARGET, path: S('the program image, a file of this machine'), version: S('its version, said in the journal'), why: WHY }, ['target', 'path']),

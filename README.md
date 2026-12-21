@@ -206,6 +206,8 @@ the page read its serial journal at 115200 baud (`ui/device-log.js`, read-only: 
 written to the device) and hands the agent the last 200 lines (24 KB at most) as text, with
 the values after password, psk, key, token or secret masked.
 
+The MCP tool `voicebox-log` (`lines` 1 to 400, 100 by default) reads, without writing anything, the log lines of a voice box (Wi-Fi names included, never a password).
+
 ## Without an application
 
     tether serve --store ~/tether-data --side ./.tether=Assistant --local ~/Projects

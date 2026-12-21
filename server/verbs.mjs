@@ -87,6 +87,8 @@ export const VERBS = Object.freeze({
     'voicebox.stop': { reads: false, kinds: ['voicebox'], needs: [] },
     'voicebox.speak': { reads: false, kinds: ['voicebox'], needs: ['text'] },
     /* What it can cast to on its Wi-Fi (screens, speakers, groups), and something shown or played on one of them. */
+    /* Its log lines, read from the application: the last N (1 to 400). */
+    'voicebox.log': { reads: true, kinds: ['voicebox'], needs: [] },
     'voicebox.cast-find': { reads: true, kinds: ['voicebox'], needs: [] },
     'voicebox.cast': { reads: false, kinds: ['voicebox'], needs: ['device'] },
     'screen.shot': { reads: true, kinds: ['screen'], needs: [] },
@@ -275,6 +277,13 @@ export function check(verb, a = {}) {
             out.image = b64;
             break;
         }
+        case 'voicebox.log':
+            if (a.lines !== undefined && a.lines !== null && a.lines !== '') {
+                const n = Number(a.lines);
+                if (!Number.isInteger(n) || n < 1 || n > 400) no('lines is a whole number from 1 to 400');
+                out.lines = n;
+            }
+            break;
         case 'voicebox.cast-find': break;
         case 'voicebox.cast': {
             str('device', 200);
@@ -453,6 +462,7 @@ export function detail(verb, a = {}) {
         case 'voicebox.stop': return 'stop what it plays';
         case 'voicebox.speak': return `say aloud: ${a.text ?? ''}`;
         case 'voicebox.play': return `a sound (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`;
+        case 'voicebox.log': return `its last ${a.lines ?? 100} log lines`;
         case 'voicebox.cast-find': return 'what it can cast to';
         case 'voicebox.cast': return `cast to ${a.device ?? ''}: ${a.url ?? `a file (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`}${a.type ? `, ${a.type}` : ''}`;
         case 'voicebox.update': return `firmware ${a.version ?? ''} (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`.replace('  ', ' ');
