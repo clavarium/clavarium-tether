@@ -10,6 +10,8 @@
  * nothing. Everything else ACTS.
  */
 
+import * as TALK from '../ui/device-talk.js';
+
 export const KINDS = ['computer', 'ssh', 'browser', 'files', 'screen', 'mail', 'calendar', 'contacts', 'device', 'voicebox', 'mcp'];
 const SHELLS = ['computer', 'ssh'];
 const FOLDERS = ['computer', 'ssh', 'files'];
@@ -78,6 +80,8 @@ export const VERBS = Object.freeze({
     'device.flash': { reads: false, kinds: ['device'], needs: [] },
     /* Its serial journal, read in that browser: nothing written to the device. */
     'device.log': { reads: false, kinds: ['device'], needs: [] },
+    /* Lines sent to it by its serial port, and what it answers: shown to a person, approved, run by a click. */
+    'device.talk': { reads: false, kinds: ['device'], needs: ['lines'] },
     /* A voice box in a room (an application's own device): its volume, an alert it sounds. */
     'voicebox.volume': { reads: false, kinds: ['voicebox'], needs: ['level'] },
     'voicebox.alert': { reads: false, kinds: ['voicebox'], needs: [] },
@@ -259,6 +263,15 @@ export function check(verb, a = {}) {
             const n = a.seconds === undefined || a.seconds === null || a.seconds === '' ? 30 : Number(a.seconds);
             if (!Number.isInteger(n) || n < 5 || n > 120) no('seconds is a whole number from 5 to 120');
             out.seconds = n; str('name', 60);
+            break;
+        }
+        case 'device.talk': {
+            const n = a.seconds === undefined || a.seconds === null || a.seconds === '' ? undefined : Number(a.seconds);
+            if (n !== undefined && (!Number.isInteger(n) || n < TALK.SECONDS[0] || n > TALK.SECONDS[1])) no(`seconds is a whole number from ${TALK.SECONDS[0]} to ${TALK.SECONDS[1]}`);
+            try { TALK.plan(a.lines); } catch (e) { no(e.message.startsWith('lines') ? e.message : `lines: ${e.message}`); }
+            out.lines = JSON.parse(JSON.stringify(a.lines));
+            if (n !== undefined) out.seconds = n;
+            str('name', 60);
             break;
         }
         case 'voicebox.volume': { const n = Math.round(Number(a.level)); if (!Number.isFinite(n) || n < 0 || n > 100) no('level is a number from 0 to 100'); out.level = n; break; }
@@ -466,6 +479,7 @@ export function detail(verb, a = {}) {
         case 'voicebox.cast-find': return 'what it can cast to';
         case 'voicebox.cast': return `cast to ${a.device ?? ''}: ${a.url ?? `a file (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`}${a.type ? `, ${a.type}` : ''}`;
         case 'voicebox.update': return `firmware ${a.version ?? ''} (${Math.round(String(a.image ?? '').length * 3 / 4 / 1024)} KB)`.replace('  ', ' ');
+        case 'device.talk': return `${a.name ? `${a.name}: ` : ''}send ${(a.lines ?? []).length} line(s), listen ${a.seconds ?? TALK.SECONDS_DEFAULT} s\n${talkShows(a.lines).join('\n')}`;
         case 'device.log': return `${a.name ? `${a.name}: ` : ''}read its journal for ${a.seconds ?? 30} s`;
         case 'device.flash': return `${a.name ? `${a.name}: ` : ''}${a.image !== undefined ? `${Math.round(String(a.image).length * 3 / 4 / 1024)} KB` : a.firmware}${a.pair ? ', then paired' : ''}`;
         case 'screen.move': return `${a.x},${a.y}`;
@@ -529,3 +543,6 @@ export function argsLine(args, { each = 60, most = 400 } = {}) {
     const line = parts.join(', ');
     return line.length > most ? `${line.slice(0, most - 1)}…` : line;
 }
+
+/* The lines of a device.talk as a person reads them, one each. */
+export const talkShows = (lines) => { try { return TALK.plan(lines).map((x) => x.shows); } catch { return []; } };

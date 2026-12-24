@@ -20,15 +20,19 @@
  * `device.log` is the same, read-only: args.seconds (5 to 120), args.name; the page gives back
  * the journal text (the last 200 lines, 24 KB at most), masked again here before the agent gets it.
  *
+ * `device.talk` sends lines a person SAW and approved (args.lines: text, { hex } or { improv }, 20 and 1024 bytes at most)
+ * to the device from the browser, listens args.seconds (5 to 60) and gives back what it said, bounded and masked the same way.
+ *
  * Not run within JOB_MINUTES: refused, nothing was done.
  */
 import { randomUUID, createHash } from 'node:crypto';
 import { no, oneLine } from '../../server/verbs.mjs';
 import { SECONDS, SECONDS_DEFAULT, journal } from '../../ui/device-log.js';
+import * as TALK from '../../ui/device-talk.js';
 
 export const JOB_MINUTES = 30;
 export const IMAGE_MAX = 16 * 1024 * 1024;
-export const MODULES = Object.freeze({ 'device.flash': 'device-flash.js', 'device.log': 'device-log.js' });
+export const MODULES = Object.freeze({ 'device.flash': 'device-flash.js', 'device.log': 'device-log.js', 'device.talk': 'device-talk.js' });
 
 export function device({ now = () => Date.now() } = {}) {
     const jobs = new Map();
@@ -52,22 +56,28 @@ export function device({ now = () => Date.now() } = {}) {
         if (!Number.isInteger(n) || n < SECONDS[0] || n > SECONDS[1]) no(`seconds is a whole number from ${SECONDS[0]} to ${SECONDS[1]}`);
         return { args: { seconds: n, name: oneLine(a.name ?? '', 60) || undefined }, image: null };
     };
+    const checkedTalk = (a) => {
+        const n = a.seconds === undefined || a.seconds === null || a.seconds === '' ? TALK.SECONDS_DEFAULT : Number(a.seconds);
+        if (!Number.isInteger(n) || n < TALK.SECONDS[0] || n > TALK.SECONDS[1]) no(`seconds is a whole number from ${TALK.SECONDS[0]} to ${TALK.SECONDS[1]}`);
+        try { TALK.plan(a.lines); } catch (e) { no(e.message); }
+        return { args: { lines: JSON.parse(JSON.stringify(a.lines)), seconds: n, name: oneLine(a.name ?? '', 60) || undefined }, image: null };
+    };
     return {
         run(verb, t, a, ctx) {
             const module = MODULES[verb];
             if (!module) no(`${verb} is not a device verb`);
-            const { args, image } = verb === 'device.log' ? checkedLog(a) : checked(a);
+            const { args, image } = verb === 'device.log' ? checkedLog(a) : verb === 'device.talk' ? checkedTalk(a) : checked(a);
             const id = randomUUID();
             ctx?.hold?.(new Date(now() + JOB_MINUTES * 60_000).toISOString());
             return new Promise((resolve, reject) => {
                 const timer = setTimeout(() => { jobs.delete(id); reject(new Error(`nobody ran it in a browser within ${JOB_MINUTES} minutes: nothing was done`)); }, JOB_MINUTES * 60_000);
                 timer.unref?.();
                 jobs.set(id, { id, verb, module, target: { id: t.id, title: t.title }, agent: ctx?.agent, args, image, at: new Date(now()).toISOString(),
-                    end: (ok, text) => { clearTimeout(timer); jobs.delete(id); if (ok) resolve({ text: (verb === 'device.log' ? journal(text) : oneLine(text, 2000)) || 'done' }); else reject(new Error(oneLine(text, 2000) || 'it failed in the browser')); } });
+                    end: (ok, text) => { clearTimeout(timer); jobs.delete(id); if (ok) resolve({ text: (verb === 'device.log' || verb === 'device.talk' ? journal(text) : oneLine(text, 2000)) || 'done' }); else reject(new Error(oneLine(text, 2000) || 'it failed in the browser')); } });
             });
         },
         /* What waits for a browser, as a page shows it. */
-        jobs() { return [...jobs.values()].map(({ end, image, ...j }) => j); },
+        jobs() { return [...jobs.values()].map(({ end, image, ...j }) => (j.verb === 'device.talk' ? { ...j, shows: TALK.plan(j.args.lines).map((x) => x.shows) } : j)); },
         /* The image a job carries, for the page that runs it: base64. */
         file(id) {
             const job = jobs.get(String(id));

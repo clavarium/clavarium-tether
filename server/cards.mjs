@@ -24,6 +24,8 @@ const argsOf = (args) => Object.entries(args && typeof args === 'object' && !Arr
     .map(([name, v]) => ({ name: String(name).slice(0, 100), value: short(typeof v === 'string' ? v : (JSON.stringify(v, null, 2) ?? ''), ARG_MAX) }));
 
 /* `tool`: for an MCP server's call, the tool as its catalog has it ({ name, title, class, open }). */
+import { talkShows } from './verbs.mjs';
+
 export function cardOf(verb, a = {}, target = {}, tool = null) {
     const [area, act] = String(verb).split('.');
     const self = String(target?.config?.user ?? '').trim().toLowerCase() || undefined;
@@ -57,7 +59,7 @@ export function cardOf(verb, a = {}, target = {}, tool = null) {
         case 'files': return drop({ kind: 'files', action: act, path: a.path, from: a.from, to: a.to, bytes: a.text !== undefined ? Buffer.byteLength(String(a.text)) : undefined });
         case 'browser': return drop({ kind: 'browser', action: act, url: a.url, selector: a.selector, text: a.text, key: a.key });
         case 'voicebox': return drop({ kind: 'voicebox', action: act, level: a.level, text: a.text, version: a.version, device: a.device, url: a.url, type: a.type, kb: a.image ? kb(a.image) : undefined });
-        case 'device': return drop({ kind: 'device', action: act, firmware: a.firmware, kb: a.image ? kb(a.image) : undefined, name: a.name, wifi: a.wifi === false ? false : undefined, pair: a.pair === true || undefined, app: a.app?.url, room: a.room ?? a.app?.room, seconds: a.seconds });
+        case 'device': return drop({ kind: 'device', action: act, firmware: a.firmware, kb: a.image ? kb(a.image) : undefined, name: a.name, wifi: a.wifi === false ? false : undefined, pair: a.pair === true || undefined, app: a.app?.url, room: a.room ?? a.app?.room, seconds: a.seconds, lines: Array.isArray(a.lines) ? talkShows(a.lines) : undefined });
         case 'screen': return drop({ kind: 'screen', action: act, text: a.text, key: a.key });
         /* "The server CRM: tool delete_contact", its class (an amber edge when destructive), its arguments shown plainly. */
         case 'mcp': return drop({ kind: 'mcp', action: 'call', server: String(target?.title ?? ''), tool: String(a.tool ?? ''), title: tool?.title,
