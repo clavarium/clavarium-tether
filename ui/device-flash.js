@@ -111,7 +111,7 @@ export async function run(args = {}, { root = null, words = {}, image: given = n
 export function android(nav = globalThis.navigator) {
     return nav?.userAgentData?.platform === 'Android' || /Android/i.test(nav?.userAgent ?? '');
 }
-async function serialApi() {
+export async function serialApi() {
     const usb = async () => (await import('./vendor/web-serial-polyfill-1.0.15.js')).serial;
     if (android() && globalThis.navigator?.usb) return usb();
     if (globalThis.navigator?.serial) return navigator.serial;

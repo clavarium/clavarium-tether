@@ -201,6 +201,15 @@ the page makes with its own application. Nothing is installed, and the keeper ne
 touches the cable: the page says how it ended (`job-done`), and that is the agent's
 answer. A page runs a job with `runJob` (`ui/jobs.js`).
 
+To diagnose a device, the MCP tool `device-log` (`seconds` 5 to 120, 30 by default) has
+the page read its serial journal at 115200 baud (`ui/device-log.js`, read-only: nothing is
+written to the device) and hands the agent the last 200 lines (24 KB at most) as text, with
+the values after password, psk, key, token or secret masked.
+
+To talk to a device, the MCP tool `device-talk` sends it lines (text, hex bytes or Improv serial commands: 20 lines and 1024 bytes at most) and reads its answer (`seconds` to listen after the last line, 5 to 60, 10 by default). The person sees every line on a card and approves that message at every level (never "always", never in an autonomy), then clicks with the device plugged in; the page (`ui/device-talk.js`) writes only those lines, sets no DTR/RTS signal on purpose, and gives back what the device printed as text, bounded and masked like a journal. Improv command 1 (it carries a Wi-Fi password) is refused.
+
+The MCP tool `voicebox-log` (`lines` 1 to 400, 100 by default) reads, without writing anything, the log lines of a voice box (Wi-Fi names included, never a password).
+
 ## Without an application
 
     tether serve --store ~/tether-data --side ./.tether=Assistant --local ~/Projects

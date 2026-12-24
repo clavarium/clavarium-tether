@@ -122,6 +122,8 @@ export function decide(level, verb, a = {}, rules = []) {
         const risk = destructive(lineOf(verb, a));
         if (risk) return { go: 'ask', because: 'destructive', risk };
     }
+    /* A message to a device is approved by a person at EVERY level, free included. */
+    if (verb === 'device.talk') return { go: 'ask', because: 'level' };
     if (level === 'free') return { go: 'yes', because: 'free' };
     if (level === 'frame') {
         if (TERMINAL_ACTS.includes(verb) && readOnly(lineOf(verb, a)).ok) return { go: 'yes', because: 'safe' };

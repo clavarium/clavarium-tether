@@ -25,7 +25,7 @@ export const ESTIMATE_MAX = 2000;
 /* The cap of actions: the estimate and half again. Past it, the agent asks again. */
 export const capOf = (estimate) => Math.ceil(estimate * 1.5);
 /* Never covered: a firmware, a script with a page's full rights. */
-export const NEVER = Object.freeze(['device.flash', 'voicebox.update', 'browser.eval']);
+export const NEVER = Object.freeze(['device.flash', 'device.talk', 'voicebox.update', 'browser.eval']);
 const SENDS = ['mail.send', 'mail.reply', 'mail.forward', 'calendar.create', 'calendar.update'];
 const FOLDER = ['mail.move', 'mail.flag', 'mail.delete'];
 
