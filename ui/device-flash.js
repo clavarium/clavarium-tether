@@ -85,7 +85,7 @@ export async function run(args = {}, { root = null, words = {}, image: given = n
             reportProgress: (i, written, total) => { const pct = Math.floor(written * 100 / total); view.progress(pct); view.line(w('flash', { pct })); },
         });
         say(w('restart'));
-        await loader.after('hard_reset');
+        await restart(loader);
         await transport.disconnect().catch(() => {});
         view.progress(null);
 
@@ -103,6 +103,18 @@ export async function run(args = {}, { root = null, words = {}, image: given = n
 
     function done(text) { view.line(w('done', { wifi: text.includes('joined') ? w('done-wifi') : '' })); return { ok: true, text }; }
     function fail(text) { view.line(text, true); return { ok: false, text }; }
+}
+
+/* The restart after the writing. */
+/* esptool-js's 'hard_reset' only lowers RTS: after a connection that ends with RTS already low it changes nothing on
+   the wire, and a native-USB board (ESP32-S3) stays in its loader until it is unplugged. So: EN pulled low (RTS up),
+   BOOT (DTR) released, then EN released -- the board starts its program. */
+export async function restart(loader) {
+    const t = loader.transport;
+    await t.setDTR(false);
+    await t.setRTS(true);
+    await sleep(100);
+    await t.setRTS(false);
 }
 
 /* navigator.serial, or the same API over WebUSB. On Android, Chrome's own serial ports are

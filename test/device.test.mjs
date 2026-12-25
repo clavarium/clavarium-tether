@@ -379,3 +379,22 @@ test('device.talk: the MCP tool and the help exist, and the page runs the module
     assert.equal(VERBS['device.talk'].tool, 'device-talk');
     assert.ok(MODULES.includes('device-talk.js'));
 });
+
+test('after the writing, the restart really pulses EN (RTS up, then down) with BOOT (DTR) released: the native USB box starts its program', async () => {
+    const { restart } = await import('../ui/device-flash.js');
+    const { ESPLoader } = await import('../ui/vendor/esptool-0.6.1.js');
+    const line = { rts: false, dtr: false }; const seen = [];
+    const transport = {
+        getInfo: () => 'fake', getPid: () => 0x1001, _DTR_state: false,
+        async setRTS(v) { line.rts = v; seen.push({ ...line }); await this.setDTR(this._DTR_state); },
+        async setDTR(v) { this._DTR_state = v; line.dtr = v; seen.push({ ...line }); },
+    };
+    const loader = new ESPLoader({ transport, baudrate: 460800, terminal: { clean() {}, writeLine() {}, write() {} } });
+    /* The chip was left running its programming loader with both lines released (the way the connection ends). */
+    await restart(loader);
+    const up = seen.findIndex((s) => s.rts);
+    assert.ok(up >= 0, 'RTS (EN) went up: a reset pulse');
+    assert.ok(seen.slice(up).some((s) => !s.rts), 'then down: EN released');
+    assert.equal(seen.at(-1).rts, false);
+    assert.ok(seen.every((s) => !s.dtr), 'BOOT (DTR) never held: the program starts, not the loader');
+});
