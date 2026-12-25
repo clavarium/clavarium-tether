@@ -1,7 +1,7 @@
 {
   "name": "clavarium-tether-extension",
   "private": true,
-  "version": "0.1.66",
+  "version": "0.1.67",
   "description": "Clavarium Tether browser extension (Chrome and Firefox): give an AI agent, on a tether, access to the tabs you grant it.",
   "type": "module",
   "scripts": {
@@ -15,7 +15,11 @@
   },
   "devDependencies": {
     "typescript": "5.9.2",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "wxt": "0.21.4"
+  },
+  "overrides": {
+    "domutils": "4.1.2",
+    "css-what": "8.1.0"
   }
 }
