@@ -3,8 +3,9 @@
  * cable. Nothing is installed: Web Serial (Chrome, Edge), or WebUSB where only
  * that exists (Chrome on Android), with esptool-js; then Improv Wi-Fi (improv.js).
  *
- *   const r = await run(args, { root, words, image, pair })   // called from a click: the
- *                                                 // browser only lets a click choose a port
+ *   const r = await run(args, { root, words, image, pair, port, expect })   // called from a click: the
+ *                                                 // browser only lets a click choose a port --
+ *                                                 // or `port`: the one the cable component lends (usb-port.js)
  *   args: { name, wifi: true|false, room, pair: true|false,
  *           firmware: an address of this site,    // or the bytes from image()
  *           app: { url, room, code } }            // optional: what the device joins
@@ -16,6 +17,7 @@
  * The Wi-Fi password goes to the device, and nowhere else.
  */
 import { command, reader, result, TYPE, STATE, ERROR, CMD } from './improv.js';
+import { isLent, lend, kindOf, refusal } from './usb-port.js';
 
 /* Any port: a board reached through a USB bridge chip is listed too, not only ESP32-S3's own USB. */
 const WORDS = {
@@ -41,16 +43,22 @@ const WORDS = {
     'rescan': 'Look again',
 };
 
-export async function run(args = {}, { root = null, words = {}, image: given = null, pair = null } = {}) {
+export async function run(args = {}, { root = null, words = {}, image: given = null, pair = null, port: lent = undefined, expect = null, serial: api = null } = {}) {
     const w = (k, v = {}) => String(words[k] ?? WORDS[k] ?? k).replace(/\{(\w+)\}/g, (m, x) => v[x] ?? m);
     const view = paneIn(root);
     const say = (text) => view.line(text);
     let port;
     try {
-        const serial = await serialApi();
-        if (!serial) return fail(w('no-serial'));
-        say(w('choose-port'));
-        port = await serial.requestPort();
+        const serial = api ?? await serialApi();
+        if (isLent(lent)) {
+            const got = await lend(lent, expect);
+            if (!got.port) return fail(got.text, got.kind);
+            port = got.port;
+        } else {
+            if (!serial) return fail(w('no-serial'));
+            say(w('choose-port'));
+            port = await serial.requestPort();
+        }
 
         say(w('download'));
         let image;
@@ -96,13 +104,15 @@ export async function run(args = {}, { root = null, words = {}, image: given = n
         const joined = await provision(port, { ...args, app }, view, w);
         return done(`${args.name ?? 'The device'} (${chip}) flashed with ${image.length} bytes${joined ? `; joined the Wi-Fi ${joined}${args.app || (args.pair && pair) ? ' and paired' : ''}` : '; Wi-Fi not given'}.`);
     } catch (error) {
+        const kind = isLent(lent) ? kindOf(error) : null;
+        if (kind) return fail(refusal(kind, String(error?.message ?? error)).text, kind);
         return fail(error?.name === 'NotFoundError' ? 'no device was chosen' : String(error?.message ?? error));
     } finally {
         try { await port?.close(); } catch { /* closed already */ }
     }
 
     function done(text) { view.line(w('done', { wifi: text.includes('joined') ? w('done-wifi') : '' })); return { ok: true, text }; }
-    function fail(text) { view.line(text, true); return { ok: false, text }; }
+    function fail(text, kind) { view.line(text, true); return kind ? { ok: false, kind, text } : { ok: false, text }; }
 }
 
 /* The restart after the writing. */

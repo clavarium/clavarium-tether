@@ -12,8 +12,18 @@
  */
 export const MODULES = Object.freeze(['device-flash.js', 'device-log.js', 'device-talk.js']);
 
-export async function runJob(job, { call, root = null, words = {}, pair = null } = {}) {
+/* ONE USB USE AT A TIME (a first version: one device). Whatever the port, a second job is refused at
+   once, "busy", and the agent tries again later; the lock is given back however the first one ends. */
+let holder = null;
+
+export async function runJob(job, { call, root = null, words = {}, pair = null, port, expect, serial, tick } = {}) {
     if (!MODULES.includes(job?.module)) return call('job-done', { id: job?.id, ok: false, text: 'unknown module' });
+    if (holder) {
+        const r = { ok: false, kind: 'busy', text: `busy: the USB cable is in use (${holder}); try again when it is done` };
+        await call('job-done', { id: job.id, ok: false, text: r.text });
+        return r;
+    }
+    holder = job.module.replace(/^device-|\.js$/g, '');
     let r;
     try {
         const { run } = await import(`./${job.module}`);
@@ -23,9 +33,11 @@ export async function runJob(job, { call, root = null, words = {}, pair = null }
             const bin = atob(f.data.image);
             return Uint8Array.from(bin, (c) => c.charCodeAt(0));
         } : null;
-        r = await run(job.args ?? {}, { root, words, image, pair });
+        r = await run(job.args ?? {}, { root, words, image, pair, ...(port !== undefined ? { port } : {}), ...(expect ? { expect } : {}), ...(serial ? { serial } : {}), ...(tick ? { tick } : {}) });
     } catch (error) {
         r = { ok: false, text: String(error?.message ?? error) };
+    } finally {
+        holder = null;
     }
     await call('job-done', { id: job.id, ok: r.ok === true, text: r.text });
     return r;
