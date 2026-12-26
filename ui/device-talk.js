@@ -19,6 +19,7 @@
  */
 import { command, reader, result, TYPE, CMD, STATE } from './improv.js';
 import { journal } from './device-log.js';
+import { isLent, lend, openRefusal } from './usb-port.js';
 
 export const LINES_MAX = 20;
 export const BYTES_MAX = 1024;
@@ -94,21 +95,31 @@ function unframe(bytes) {
     return { text: new TextDecoder().decode(Uint8Array.from(keep)), lines };
 }
 
-export async function run(args = {}, { root = null, words = {}, serial = null, tick = 1000, gap = 200 } = {}) {
+export async function run(args = {}, { root = null, words = {}, serial = null, tick = 1000, gap = 200, port: lent = undefined, expect = null } = {}) {
     const w = (k) => String(words[k] ?? WORDS[k] ?? k);
     const view = paneIn(root);
-    const fail = (text) => { view.line(text, true); return { ok: false, text }; };
+    const fail = (text, kind) => { view.line(text, true); return kind ? { ok: false, kind, text } : { ok: false, text }; };
     const seconds = args.seconds === undefined ? SECONDS_DEFAULT : Number(args.seconds);
     if (!Number.isInteger(seconds) || seconds < SECONDS[0] || seconds > SECONDS[1]) return fail(`seconds: a whole number from ${SECONDS[0]} to ${SECONDS[1]}`);
     let items;
     try { items = plan(args.lines); } catch (error) { return fail(error.message); }
-    let port; let rd; let writer;
+    let port; let rd; let writer; let opened = false;
     try {
-        serial ??= await (await import('./device-flash.js')).serialApi();
-        if (!serial) return fail(w('log-no-serial'));
-        view.line(w('log-choose'));
-        port = await serial.requestPort();
-        await port.open({ baudRate: 115200 });
+        if (isLent(lent)) {
+            const got = await lend(lent, expect);
+            if (!got.port) return fail(got.text, got.kind);
+            port = got.port;
+        } else {
+            serial ??= await (await import('./device-flash.js')).serialApi();
+            if (!serial) return fail(w('log-no-serial'));
+            view.line(w('log-choose'));
+            port = await serial.requestPort();
+        }
+        try { await port.open({ baudRate: 115200 }); opened = true; } catch (error) {
+            const r = isLent(lent) ? openRefusal(error) : null;
+            if (r) { port = null; return fail(r.text, r.kind); }
+            throw error;
+        }
         rd = port.readable.getReader();
         const chunks = [];
         let size = 0;
@@ -143,7 +154,7 @@ export async function run(args = {}, { root = null, words = {}, serial = null, t
         try { writer?.releaseLock(); } catch { /* released */ }
         try { await rd?.cancel(); } catch { /* done */ }
         try { rd?.releaseLock(); } catch { /* released */ }
-        try { await port?.close(); } catch { /* closed already */ }
+        try { if (opened) await port?.close(); } catch { /* closed already */ }
     }
 }
 
