@@ -51,7 +51,7 @@ function responses(xml) {
         const body = m[1];
         const href = tagText(body, 'href');
         if (href === null) continue;
-        const isDir = /<(?:\w+:)?collection\s*\/?\s*>/i.test(body);
+        const isDir = /<(?:[\w.-]+:)?collection(?:\s[^>]*)?\/?>/i.test(body);
         const len = tagText(body, 'getcontentlength');
         out.push({ href, isDir, size: len && /^\d+$/.test(len) ? Number(len) : null, type: isDir ? null : (tagText(body, 'getcontenttype') || null), modified: tagText(body, 'getlastmodified') || null });
     }
