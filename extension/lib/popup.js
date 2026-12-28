@@ -5,11 +5,11 @@
  * " (2)", " (3)" so they can be told apart; grants stay by tab id. A child granted
  * through its opener's option says which (deduped) tab opened it.
  *
- * master(): the « Tout donner » switch is on only when EVERY listed tab is given;
+ * master(): the "Tout donner" switch is on only when EVERY listed tab is given;
  * flipping it gives them all, or takes them all back.
  *
  * Several Clavarium (0.1.64): blockTabs() is what one pairing's block lists. A tab another pairing holds shows
- * « donné à <host> » with its switch off and disabled (heldBy), and « Tout donner » leaves it alone.
+ * "donne a <host>" with its switch off and disabled (heldBy), and "Tout donner" leaves it alone.
  */
 const INTERNAL = /^(chrome|about|chrome-extension|moz-extension|edge|brave|opera|vivaldi|devtools|chrome-search|chrome-untrusted|view-source|resource):/i;
 

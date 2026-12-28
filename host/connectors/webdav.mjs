@@ -1,4 +1,4 @@
-/* THE WEBDAV CONNECTOR: an online folder on a server the person already runs —
+/* THE WEBDAV CONNECTOR: an online folder on a server the person already runs --
  * Nextcloud, ownCloud, or any WebDAV endpoint. The keeper reaches it as an
  * ordinary WebDAV client over HTTPS; nothing is installed on the server, and the
  * agent never connects. It serves the `files.*` verbs (kind `files`): list,

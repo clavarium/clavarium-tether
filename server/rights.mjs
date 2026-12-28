@@ -230,7 +230,7 @@ export const ACT_WORDS = Object.freeze(['send', 'post', 'write', 'create', 'upda
     'cancel', 'exec', 'execute', 'merge', 'push', 'share', 'pin', 'unpin', 'star', 'assign', 'forward', 'draft', 'save', 'clear',
     'reset', 'purge', 'drop', 'insert', 'modify', 'change', 'revoke', 'grant', 'transfer', 'pay', 'buy', 'trigger', 'deploy', 'install',
     'kill', 'restore', 'import', 'export', 'sync', 'notify', 'invoke', 'enable', 'disable', 'ban']);
-/* In a name only (short, precise), words a description uses for other things too (« in order », « a set of »). */
+/* In a name only (short, precise), words a description uses for other things too ("in order", "a set of"). */
 const NAME_ACTS = ['set', 'run', 'start', 'stop', 'call', 'close', 'open', 'lock', 'unlock', 'block', 'apply', 'message', 'order', 'book'];
 /* A word or one of its plain forms (sends, deleted, posting, updates). */
 const acts = (w, list) => [w, w.replace(/s$/, ''), w.replace(/es$/, ''), w.replace(/ed$/, ''), w.replace(/d$/, ''), w.replace(/ing$/, ''), w.replace(/ing$/, 'e')].some((x) => x && list.includes(x));

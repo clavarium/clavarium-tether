@@ -1,6 +1,6 @@
 /* TAKEN UP WITHOUT A RESTART (02-11). An MCP server lives as long as the session that started it: a new
- * version installed under it was not seen until the session itself was restarted ("on ne peut pas mettre à
- * jour un composant sans redémarrer la session ?"). So the server runs as a child of this relay; between two
+ * version installed under it was not seen until the session itself was restarted ("on ne peut pas mettre a
+ * jour un composant sans redemarrer la session ?"). So the server runs as a child of this relay; between two
  * requests, when the version installed on disk is no longer the child's, the relay starts the new one, says
  * hello to it as the session did, and tells the session its tools may have changed. Nothing is lost: a
  * request in flight is answered by the child it went to, the next goes to the new one. */
