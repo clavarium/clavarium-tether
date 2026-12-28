@@ -39,7 +39,7 @@ uname whoami id date hostname ip ss docker ps/logs/images...`, with reading argu
 `journalctl --vacuum-*`, `date -s`, `ip addr add`... refused), optionally piped into `head`, `tail` or
 `grep`; no other shell control (`server/commands.mjs`).
 
-Read verbs: `terminal.open`, `terminal.read`, `files.list`, `files.read`, `files.search`,
+Read verbs: `terminal.open`, `terminal.read`, `files.list`, `files.read`, `files.search`, `files.download`,
 `browser.tabs`, `browser.shot`, `browser.html`, `browser.console`.
 
 An **allow rule** is `{kind, value}`:
@@ -184,6 +184,7 @@ first plain `tether` since the machine started ends with three lines on what tet
 | `tether files TARGET list [PATH]` | `files-list` | `files.list` |
 | `tether files TARGET read PATH` | `files-read` | `files.read` |
 | `tether files TARGET search "text" [--in PATH]` | `files-search` | `files.search` |
+| `tether files TARGET download PATH [--out DIR]` | `files-download` | `files.download` |
 | `tether files TARGET write PATH --text T \| --from FILE` | `files-write` | `files.write` |
 | `tether files TARGET move FROM TO` | `files-move` | `files.move` |
 | `tether files TARGET delete PATH` | `files-delete` | `files.delete` |
@@ -394,7 +395,8 @@ Nextcloud **app password** (app token) or any Basic-auth password.
 | Verb | HTTP |
 |---|---|
 | `files.list` | `PROPFIND` depth 1 |
-| `files.read` | `GET` (over the read cap → refused) |
+| `files.read` | `GET` (over the read cap, or a binary file → refused, and told to use `files.download`) |
+| `files.download` | `GET`, streamed (`Accept-Encoding: identity`, resumed with `Range` if cut) |
 | `files.search` | a bounded walk of `PROPFIND`s, matching names (not content) |
 | `files.write` | `MKCOL` for missing parent collections, then `PUT` |
 | `files.move` | `MOVE` with `Overwrite: F` (a name already taken → refused) |
@@ -650,3 +652,18 @@ declared but its connector stays off until a host plugs an engine in.
 
 Nothing else changes: the target is given to a conversation, its level set, its
 calls approved and journalled, and Stop cuts it, like every other target.
+
+## Download any file (`files.download`)
+
+`files.read` shows text, up to 512 KB. `files.download` hands over ANY file, of any type and size: the keeper streams the
+`GET` straight onto the agent's own disk, into its folder's `files/`, under a temporary name that becomes the real one only
+once the file is whole. Nothing is held whole in memory and nothing goes through the tools' channel as base64: the
+answer is one line (the path in the agent's folder, the size, the sha256) and the marker `[[saved NAME]]`, which the
+agent's side (command, MCP server) turns into the absolute path. `--out DIR` (command only) moves it there.
+
+- A read: allowed at every level, as `files.read`. A person's page asks the same through `keeper.read` and gets `data.stream`.
+- The only limit is the room left on the agent's disk: said before the first byte when the server gave the length
+  (`not enough room here: 612.0 MB needed, 40.3 MB free`), or when the disk fills in the middle (the partial file is removed).
+- A cut connection is resumed with `Range` (up to 3 times); a server that cannot resume fails it clearly, nothing left.
+- Out of the root, `..`, an encoded dot, slash or backslash: refused before any request. The remote name is cleaned
+  (no folder, no control character, never hidden); a name taken keeps both (`x (2).pdf`). `files/` must be a plain folder.
