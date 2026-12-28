@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { NAME, VERSION, FOLDER, ENV_DIR } from './name.mjs';
-import { TOOLS_FILE, splitMedia, saveMedia } from './external.mjs';
+import { TOOLS_FILE, splitMedia, saveMedia, savedHere } from './external.mjs';
 import { reads } from './verbs.mjs';
 import { textOfTool } from './help.mjs';
 import { MINUTES_MAX } from './leases.mjs';
@@ -196,6 +196,7 @@ export const TOOLS = [
     tool('terminal-run', { target: TARGET, command: { type: 'string' }, timeout: { type: 'number', description: 'seconds, 60 by default, 600 at most' }, why: WHY }, ['target', 'command']),
     tool('files-list', { target: TARGET, path: S('a folder; the target\'s own by default') }, ['target']),
     tool('files-read', { target: TARGET, path: { type: 'string' } }, ['target', 'path']),
+    tool('files-download', { target: TARGET, path: S('the file to save onto your disk: any type, any size') }, ['target', 'path']),
     tool('files-search', { target: TARGET, text: { type: 'string' }, path: S('where to look; the whole folder by default') }, ['target', 'text']),
     tool('files-write', { target: TARGET, path: { type: 'string' }, text: { type: 'string' }, why: WHY }, ['target', 'path', 'text']),
     tool('files-move', { target: TARGET, from: { type: 'string' }, to: { type: 'string' }, why: WHY }, ['target', 'from', 'to']),
@@ -346,7 +347,7 @@ export function serve(dir, { input = process.stdin, output = process.stdout, wai
             /* MCP over standard input cannot wake the agent: what happened later comes first in its next answer. */
             const fresh = notices(dir);
             const since = fresh.length ? `Since your last call:\n${sayNotices(fresh)}\n\n` : '';
-            return reply(m.id, { content: [{ type: 'text', text: `${since}${r.ok ? r.text : failed(r.text)}` }], ...(r.ok ? {} : { isError: true }) });
+            return reply(m.id, { content: [{ type: 'text', text: `${since}${r.ok ? savedHere(dir, r.text) : failed(r.text)}` }], ...(r.ok ? {} : { isError: true }) });
         }
         return reply(m.id, undefined, { code: -32601, message: `no method ${m.method}` });
     });

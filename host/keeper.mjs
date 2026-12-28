@@ -35,6 +35,7 @@
  * person deciding on the page (decide) ends the same request, whichever comes
  * first. Without `ask`, only decide does.
  */
+import { sinkIn } from './sink.mjs';
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync, renameSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -126,7 +127,7 @@ function withFile(dir, a) {
 
 /* How long an act may run before its agent stops waiting (it is then told the act may have been done). */
 export const RUN_MS = 10 * 60_000;
-const runFor = (verb, a) => (verb === 'terminal.run' && Number(a.timeout) > 0 ? Math.max(RUN_MS, Number(a.timeout) * 1000 + 60_000) : RUN_MS);
+const runFor = (verb, a) => (verb === 'files.download' ? 60 * 60_000 : verb === 'terminal.run' && Number(a.timeout) > 0 ? Math.max(RUN_MS, Number(a.timeout) * 1000 + 60_000) : RUN_MS);
 /* What a late notice is: mail.bounced, mail.delayed, mail.later-failed... */
 const NOTICE_KIND = /^[a-z][a-z0-9.-]{0,40}$/;
 
@@ -356,7 +357,8 @@ export function keeper(dir, { sides = () => [], ask, notify, secrets = async () 
         }
         const started = now();
         /* A connector whose work waits for a person (a job run in their browser) says how much longer: the agent's ask keeps waiting. */
-        const ctx = { ...ctxOf(t, who.id), hold: (until) => { try { held?.({ until, id: `${verb}:${t.id}` }); } catch { /* the folder's */ } changed({ jobs: verb }); } };
+        const mine = verb === 'files.download' ? sides().find((x) => x.who?.id === who.id) : null;
+        const ctx = { ...ctxOf(t, who.id), ...(mine ? { sink: sinkIn(mine.dir) } : {}), hold: (until) => { try { held?.({ until, id: `${verb}:${t.id}` }); } catch { /* the folder's */ } changed({ jobs: verb }); } };
         /* The act begins: its agent keeps waiting while it runs, and a keeper restarted now knows
            it may have been done -- never run twice, never answered "nothing was done". */
         try { begun?.({ until: new Date(now() + runFor(verb, a)).toISOString() }); } catch { /* the folder's */ }

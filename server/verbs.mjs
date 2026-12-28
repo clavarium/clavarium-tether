@@ -55,6 +55,8 @@ export const VERBS = Object.freeze({
     'files.list': { reads: true, kinds: FOLDERS, needs: [] },
     'files.read': { reads: true, kinds: FOLDERS, needs: ['path'] },
     'files.search': { reads: true, kinds: FOLDERS, needs: ['text'] },
+    /* Any file of an online folder, written onto the agent's own disk in a stream (never whole in memory, never as base64). */
+    'files.download': { reads: true, kinds: ['files'], needs: ['path'] },
     'files.write': { reads: false, kinds: FOLDERS, needs: ['path', 'text'] },
     'files.move': { reads: false, kinds: FOLDERS, needs: ['from', 'to'] },
     'files.delete': { reads: false, kinds: FOLDERS, needs: ['path'] },
@@ -247,7 +249,7 @@ export function check(verb, a = {}) {
             if (a.timeout !== undefined) { const t = Number(a.timeout); if (!(t > 0)) no('timeout is a number of seconds'); out.timeout = Math.min(600, t); }
             break;
         case 'files.list': str('path', PATH_MAX); if (!out.path) out.path = '.'; break;
-        case 'files.read': case 'files.delete': str('path', PATH_MAX); break;
+        case 'files.read': case 'files.download': case 'files.delete': str('path', PATH_MAX); break;
         case 'files.search': str('path', PATH_MAX); if (!out.path) out.path = '.'; str('text', 200); break;
         case 'files.write': str('path', PATH_MAX); str('text', TEXT_MAX, true); break;
         case 'files.move': str('from', PATH_MAX); str('to', PATH_MAX); break;
@@ -459,7 +461,7 @@ export function detail(verb, a = {}) {
         case 'files.write': return `${a.path} (${Buffer.byteLength(a.text ?? '')} bytes)`;
         case 'files.move': return `${a.from} → ${a.to}`;
         case 'files.search': return `${a.path}: ${a.text}`;
-        case 'files.list': case 'files.read': case 'files.delete': return a.path;
+        case 'files.list': case 'files.read': case 'files.download': case 'files.delete': return a.path;
         case 'browser.open': return a.url;
         case 'browser.eval': return a.script;
         case 'browser.html': return a.selector ?? '';

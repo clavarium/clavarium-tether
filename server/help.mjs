@@ -112,7 +112,7 @@ export const VERBS = {
     'files.read': {
         kind: 'files', usage: [`${T} files TARGET read PATH`],
         short: 'a text file',
-        text: 'Read a text file on a target.',
+        text: 'Read a text file on a target. A binary file or a big one is not shown: download it with files-download.',
         options: {}, max: 1, tool: 'files-read',
     },
     'files.search': {
@@ -120,6 +120,13 @@ export const VERBS = {
         short: 'files whose name or text holds a word',
         text: 'Find files whose name or text holds a word, under a folder of a target.',
         options: { '--in': 'value' }, mcp: { '--in': 'path' }, max: Infinity, tool: 'files-search',
+    },
+    'files.download': {
+        kind: 'files', usage: [`${T} files TARGET download PATH [--out DIR]`],
+        short: 'save any file onto this machine',
+        notes: ['--out here: the folder to put it in (moved there from the work folder\'s files/)'],
+        text: 'Save any file of an online folder (a PDF, an image, an archive, any size) onto your own disk, as it is: it is written straight there, never through this channel. The answer says where it is, its size and its sha256. Read a text file with files-read; use this one for the rest.',
+        options: { '--out': 'value' }, mcp: { '--out': null }, max: 1, tool: 'files-download',
     },
     'files.write': {
         kind: 'files', usage: [`${T} files TARGET write PATH --text "..." | --from LOCAL_FILE`],

@@ -23,7 +23,10 @@
  * `fetch` is injected for tests (`webdav({ fetch })`); it defaults to Node's own.
  */
 import { posix } from 'node:path';
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { no, Refused } from '../../server/verbs.mjs';
+import { NAME } from '../../server/name.mjs';
 import { normalPath } from '../../server/rights.mjs';
 
 export const READ_MAX = 512 * 1024;
@@ -33,7 +36,7 @@ const HITS_MAX = 100;
 const WALK_MAX = 5000;
 
 const PROPFIND_BODY = '<?xml version="1.0" encoding="utf-8"?>'
-    + '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/></d:prop></d:propfind>';
+    + '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getcontenttype/><d:getlastmodified/></d:prop></d:propfind>';
 
 const isBinary = (buf) => buf.includes(0);
 const decodeEntities = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0*39;|&apos;/g, "'").replace(/&amp;/g, '&');
@@ -50,7 +53,7 @@ function responses(xml) {
         if (href === null) continue;
         const isDir = /<(?:\w+:)?collection\s*\/?\s*>/i.test(body);
         const len = tagText(body, 'getcontentlength');
-        out.push({ href, isDir, size: len && /^\d+$/.test(len) ? Number(len) : null });
+        out.push({ href, isDir, size: len && /^\d+$/.test(len) ? Number(len) : null, type: isDir ? null : (tagText(body, 'getcontenttype') || null), modified: tagText(body, 'getlastmodified') || null });
     }
     return out;
 }
@@ -123,7 +126,7 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
 
     async function readCapped(res, max, title) {
         const len = Number(res.headers.get('content-length'));
-        if (Number.isFinite(len) && len > max) no(`${len} bytes: too big to read here (${max} at most)`);
+        if (Number.isFinite(len) && len > max) no(`${len} bytes: too big to read here (${max} at most). Save it with files-download (${NAME} files TARGET download PATH).`);
         const reader = res.body?.getReader?.();
         if (!reader) { const buf = Buffer.from(await res.arrayBuffer()); if (buf.length > max) no(`too big to read here (${max} at most)`); return buf; }
         const chunks = []; let total = 0;
@@ -131,7 +134,7 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
             const { done, value } = await reader.read();
             if (done) break;
             total += value.length;
-            if (total > max) { try { await reader.cancel(); } catch { /* done with it */ } no(`${title} is too big to read here (${max} bytes at most)`); }
+            if (total > max) { try { await reader.cancel(); } catch { /* done with it */ } no(`${title} is too big to read here (${max} bytes at most). Save it with files-download (${NAME} files TARGET download PATH).`); }
             chunks.push(Buffer.from(value));
         }
         return Buffer.concat(chunks);
@@ -162,10 +165,12 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
             const kids = r.items.filter((x) => x.abs !== at);
             kids.sort((x, y) => (y.isDir - x.isDir) || posix.basename(x.abs).localeCompare(posix.basename(y.abs)));
             const lines = [];
-            for (const d of kids.slice(0, LIST_MAX)) { const name = posix.basename(d.abs); lines.push(d.isDir ? `${name}/` : `${name}${d.size !== null ? `  ${d.size}` : ''}`); }
+            for (const d of kids.slice(0, LIST_MAX)) { const name = posix.basename(d.abs); lines.push(d.isDir ? `${name}/` : `${name}${d.size !== null ? `  ${d.size}` : ''}${d.type ? `  ${d.type}` : ''}`); }
             if (kids.length > LIST_MAX) lines.push(`... and ${kids.length - LIST_MAX} more`);
             const text = `${shown(target, at)}: ${kids.length} entr${kids.length === 1 ? 'y' : 'ies'}${lines.length ? `\n${lines.join('\n')}` : ''}`;
-            return { text, size: Buffer.byteLength(text) };
+            /* For a person's page (a browse): the same, structured. */
+            const entries = ctx.person ? kids.slice(0, LIST_MAX).map((d) => ({ name: posix.basename(d.abs), dir: d.isDir, size: d.isDir ? null : d.size, type: d.type ?? null, modified: d.modified ?? null })) : undefined;
+            return { text, size: Buffer.byteLength(text), ...(entries ? { entries, path: shown(target, at), more: Math.max(0, kids.length - LIST_MAX) } : {}) };
         },
         async 'files.read'(target, a, ctx) {
             const at = place(target, a.path);
@@ -174,8 +179,77 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
             if (res.status === 405 || res.status === 409) no('that is a folder: list it');
             if (!res.ok) no(`${target.title}: ${res.status} ${res.statusText || ''}`.trim());
             const buf = await readCapped(res, READ_MAX, shown(target, at));
-            if (isBinary(buf)) return { text: `a binary file of ${buf.length} bytes: not shown`, size: buf.length };
+            if (isBinary(buf)) return { text: `a binary file of ${buf.length} bytes: not shown. Save it with files-download (${NAME} files TARGET download PATH).`, size: buf.length };
             return { text: buf.toString('utf8'), size: buf.length };
+        },
+        async 'files.download'(target, a, ctx) {
+            /* An encoded dot, slash or backslash is no name of a file: refused, never decoded (the server might). */
+            if (/%(2e|2f|5c)/i.test(a.path) || /[\u0000-\u001f]/.test(a.path)) no('encoded dots or slashes are not accepted in a path');
+            const at = place(target, a.path);
+            if (at === rootOf(target)) no('that is a folder, not a file');
+            const name = posix.basename(at);
+            const base = { Range: undefined };
+            /* Never compressed: the length said must be the length of what comes. */
+            const get = async (from) => {
+                const res = await send(target, ctx, 'GET', at, { extra: { 'Accept-Encoding': 'identity', ...(from > 0 ? { Range: `bytes=${from}-` } : base) } });
+                if (res.status === 404) no('no such file');
+                if (res.status === 405 || res.status === 409) no('that is a folder: list it');
+                if (!res.ok) no(`${target.title}: ${res.status} ${res.statusText || ''}`.trim());
+                return res;
+            };
+            const res = await get(0);
+            const type = (res.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim();
+            const length = Number(res.headers.get('content-length'));
+            const known = Number.isFinite(length) && res.headers.get('content-length') !== null;
+            /* A PERSON's download (the page's button): the stream itself, to hand on; nothing is kept here. */
+            if (ctx.person) {
+                const stream = res.body ? Readable.fromWeb(res.body) : Readable.from([]);
+                return { text: `${shown(target, at)}: ${known ? length : '?'} bytes`, size: known ? length : 0, stream, name, type, length: known ? length : null };
+            }
+            if (!ctx.sink) { try { await res.body?.cancel(); } catch { /* done */ } no('there is no place to save a file here'); }
+            const MB = (n) => `${(n / 1048576).toFixed(1)} MB`;
+            const room = (need, free) => no(`not enough room here: ${MB(need)} needed, ${MB(free)} free`);
+            if (known) {
+                let free = Infinity; try { free = await ctx.sink.free(); } catch (e) { try { await res.body?.cancel(); } catch { /* done */ } no(`cannot write here: ${e.code ?? e.message}`); }
+                if (free < length) { try { await res.body?.cancel(); } catch { /* done */ } room(length, free); }
+            }
+            let out;
+            try { out = await ctx.sink.begin(name); } catch (e) { try { await res.body?.cancel(); } catch { /* done */ } no(`cannot write here: ${e.code ?? e.message}`); }
+            const hash = createHash('sha256');
+            let current = res; let cuts = 0;
+            try {
+                for (;;) {
+                    const reader = current.body?.getReader?.();
+                    let broke = null;
+                    if (!reader) broke = new Error('no body');
+                    else {
+                        try {
+                            for (;;) {
+                                const { done, value } = await reader.read();
+                                if (done) break;
+                                const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+                                hash.update(buf);
+                                await out.write(buf);
+                            }
+                        } catch (e) { if (e?.code === 'ENOSPC' || e?.code === 'EDQUOT') throw e; broke = e; try { await reader.cancel(); } catch { /* gone */ } }
+                    }
+                    const got = out.size();
+                    if (!broke && (!known || got === length)) break;
+                    if (!broke && got > length) no('the server sent more than it said');
+                    /* Cut short (a dropped connection, a proxy): ask the rest, from where it stopped. */
+                    if (++cuts > 3) no(`the download was cut after ${got} bytes and could not be resumed`);
+                    const next = await get(got).catch((e) => { throw e instanceof Refused ? e : new Refused(`the download was cut after ${got} bytes: ${e?.message ?? e}`); });
+                    if (next.status !== 206 || !new RegExp(`^bytes ${got}-`).test(next.headers.get('content-range') ?? '')) { try { await next.body?.cancel(); } catch { /* done */ } no(`the download was cut after ${got} bytes and the server cannot resume it`); }
+                    current = next;
+                }
+                const final = await out.commit();
+                const bytes = out.size();
+                return { text: `Downloaded ${shown(target, at)}: ${bytes} bytes (${type}), sha256 ${hash.digest('hex')}.\n[[saved ${final}]]`, size: bytes };
+            } catch (e) {
+                try { await out.abort(); } catch { /* nothing left to clean */ }
+                if (e?.code === 'ENOSPC' || e?.code === 'EDQUOT') no('not enough room here: the disk is full');
+                throw e;
+            }
         },
         async 'files.search'(target, a, ctx) {
             const top = place(target, a.path);

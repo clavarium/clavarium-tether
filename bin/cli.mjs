@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { ask, findFolder, notices, sayNotices, failed, externalTools } from '../server/mcp.mjs';
-import { splitMedia, saveMedia } from '../server/external.mjs';
+import { splitMedia, saveMedia, savedHere, moveSaved } from '../server/external.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { NAME, VERSION, FOLDER, ENV_DIR } from '../server/name.mjs';
 import { VERBS, KINDS, KIND_ALIASES, DIGEST } from '../server/help.mjs';
@@ -229,6 +229,7 @@ function build(op, target, p, flags) {
         }
         case 'files.list': return ['files.list', { target, path: p[0] ?? '.' }];
         case 'files.read': return need(p[0], 'files TARGET read PATH') ?? ['files.read', { target, path: p[0] }];
+        case 'files.download': return need(p[0], 'files TARGET download PATH [--out DIR]') ?? ['files.download', { target, path: p[0], ...opt('out') }];
         case 'files.search': return need(p.length, 'files TARGET search "text"') ?? ['files.search', { target, text: p.join(' '), path: flags.in ?? '.' }];
         case 'files.write':
             if (!p[0] || (flags.text === undefined) === (flags.from === undefined)) return { refused: `${NAME} files TARGET write PATH --text "..." | --from LOCAL_FILE` };
@@ -422,7 +423,18 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), wait, 
         };
         return { code: 0, out: `${tools.length} tools of ${what[1].target} (* required). Call one: ${NAME} mcp ${what[1].target} TOOL '{"arg": "value"}' --why "..."\n${tools.map(line).join('\n')}\n`, err: '' };
     }
+    /* files download --out DIR: the file is written by the keeper into this folder's files/; here it is moved to DIR. */
+    const outDir = what[0] === 'files.download' ? what[1].out : undefined;
+    if (what[0] === 'files.download') delete what[1].out;
     const r = await ask(folder, what[0], what[1], { ...(wait ? { wait } : {}), onHeld });
+    if (r.ok && what[0] === 'files.download') {
+        if (outDir === undefined) return { code: 0, out: `${savedHere(folder, r.text)}\n`, err: '' };
+        try {
+            const to = moveSaved(folder, r.text, outDir);
+            const said = r.text.replace(/\n?\[\[saved [^\]]*\]\]/, '');
+            return { code: 0, out: `${said}\n${to ? `Saved: ${to}\n` : ''}`, err: '' };
+        } catch (e) { return { code: 1, out: '', err: `cannot write to ${outDir}: ${e.code ?? e.message}\n` }; }
+    }
     /* mail attachment --out DIR: write the file here (the client's side), rather than
        printing its base64. The connector hands back "name (type, size)\n\n<base64>". */
     if (r.ok && what[0] === 'mail.attachment' && what[1].out !== undefined) {

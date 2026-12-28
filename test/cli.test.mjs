@@ -123,7 +123,7 @@ import { mcpArgOf } from '../server/help.mjs';
 const SAMPLE = {
     targets: [], pending: ['pending'], notices: ['notices'], withdraw: ['withdraw', 'r1'], lease: ['lease', '{"why":"w","minutes":5,"estimate":3,"lines":[]}'], 'lease.end': ['lease-end'], propose: ['propose', 'host', 'machine', 'memory=4G'],
     'terminal.run': ['run', 'web', 'ls'], 'terminal.open': ['open', 'web'], 'terminal.read': ['read', 'web'], 'terminal.type': ['type', 'web', 'q'],
-    'files.list': ['files', 'w', 'list'], 'files.read': ['files', 'w', 'read', 'a'], 'files.search': ['files', 'w', 'search', 'x'], 'files.write': ['files', 'w', 'write', 'a', '--text', 't'],
+    'files.list': ['files', 'w', 'list'], 'files.read': ['files', 'w', 'read', 'a'], 'files.search': ['files', 'w', 'search', 'x'], 'files.download': ['files', 'w', 'download', 'a'], 'files.write': ['files', 'w', 'write', 'a', '--text', 't'],
     'files.move': ['files', 'w', 'move', 'a', 'b'], 'files.delete': ['files', 'w', 'delete', 'a'],
     'mcp.tools': ['mcp', 'crm'], 'mcp.call': ['mcp', 'crm', 'search', '{}'],
     'browser.tabs': ['browser', 'b', 'tabs'], 'browser.open': ['browser', 'b', 'open', 'https://example.com'], 'browser.shot': ['browser', 'b', 'shot'], 'browser.html': ['browser', 'b', 'html'],
