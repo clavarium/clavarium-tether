@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { ask, findFolder, notices, sayNotices, failed, externalTools } from '../server/mcp.mjs';
-import { splitMedia, saveMedia, savedHere, moveSaved } from '../server/external.mjs';
+import { splitMedia, saveMedia, savedHere, moveSaved, withoutMarker } from '../server/external.mjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { NAME, VERSION, FOLDER, ENV_DIR } from '../server/name.mjs';
 import { VERBS, KINDS, KIND_ALIASES, DIGEST } from '../server/help.mjs';
@@ -431,7 +431,7 @@ export async function run(argv, { env = process.env, cwd = process.cwd(), wait, 
         if (outDir === undefined) return { code: 0, out: `${savedHere(folder, r.text)}\n`, err: '' };
         try {
             const to = moveSaved(folder, r.text, outDir);
-            const said = r.text.replace(/\n?\[\[saved [^\]]*\]\]/, '');
+            const said = withoutMarker(r.text);
             return { code: 0, out: `${said}\n${to ? `Saved: ${to}\n` : ''}`, err: '' };
         } catch (e) { return { code: 1, out: '', err: `cannot write to ${outDir}: ${e.code ?? e.message}\n` }; }
     }

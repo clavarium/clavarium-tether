@@ -79,11 +79,11 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
         if (!inside) no('that path is outside the folder');
         return abs;
     };
+    /* A double bracket is never shown as it is: the text ends with the marker, which a remote name must not imitate. */
     const shown = (target, abs) => {
         const root = rootOf(target);
-        if (abs === root) return '~';
-        if (root === '/') return `~${abs}`;
-        return abs.startsWith(`${root}/`) ? `~/${abs.slice(root.length + 1)}` : abs;
+        const path = abs === root ? '~' : root === '/' ? `~${abs}` : abs.startsWith(`${root}/`) ? `~/${abs.slice(root.length + 1)}` : abs;
+        return path.replace(/\[\[/g, '[ [');
     };
     /* An absolute path as a URL under the base (each segment encoded). */
     const urlOf = (base, abs) => base + abs.split('/').map(encodeURIComponent).join('/');
@@ -188,10 +188,10 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
             const at = place(target, a.path);
             if (at === rootOf(target)) no('that is a folder, not a file');
             const name = posix.basename(at);
-            const base = { Range: undefined };
+            const base = {};
             /* Never compressed: the length said must be the length of what comes. */
-            const get = async (from) => {
-                const res = await send(target, ctx, 'GET', at, { extra: { 'Accept-Encoding': 'identity', ...(from > 0 ? { Range: `bytes=${from}-` } : base) } });
+            const get = async (from, ifRange = '') => {
+                const res = await send(target, ctx, 'GET', at, { extra: { 'Accept-Encoding': 'identity', ...(from > 0 ? { Range: `bytes=${from}-`, ...(ifRange ? { 'If-Range': ifRange } : {}) } : base) } });
                 if (res.status === 404) no('no such file');
                 if (res.status === 405 || res.status === 409) no('that is a folder: list it');
                 if (!res.ok) no(`${target.title}: ${res.status} ${res.statusText || ''}`.trim());
@@ -201,6 +201,9 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
             const type = (res.headers.get('content-type') || 'application/octet-stream').split(';')[0].trim();
             const length = Number(res.headers.get('content-length'));
             const known = Number.isFinite(length) && res.headers.get('content-length') !== null;
+            /* What says the file is the same one when the rest is asked after a cut (a changed file must never be mixed). */
+            const etag = res.headers.get('etag') || '';
+            const validator = etag && !etag.startsWith('W/') ? etag : (res.headers.get('last-modified') || '');
             /* A PERSON's download (the page's button): the stream itself, to hand on; nothing is kept here. */
             if (ctx.person) {
                 const stream = res.body ? Readable.fromWeb(res.body) : Readable.from([]);
@@ -209,10 +212,11 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
             if (!ctx.sink) { try { await res.body?.cancel(); } catch { /* done */ } no('there is no place to save a file here'); }
             const MB = (n) => `${(n / 1048576).toFixed(1)} MB`;
             const room = (need, free) => no(`not enough room here: ${MB(need)} needed, ${MB(free)} free`);
-            if (known) {
-                let free = Infinity; try { free = await ctx.sink.free(); } catch (e) { try { await res.body?.cancel(); } catch { /* done */ } no(`cannot write here: ${e.code ?? e.message}`); }
-                if (free < length) { try { await res.body?.cancel(); } catch { /* done */ } room(length, free); }
-            }
+            let free = Infinity; try { free = await ctx.sink.free(); } catch (e) { try { await res.body?.cancel(); } catch { /* done */ } no(`cannot write here: ${e.code ?? e.message}`); }
+            if (known && free < length) { try { await res.body?.cancel(); } catch { /* done */ } room(length, free); }
+            /* Never more is written than was said, or, when nothing was said, than there is room for. */
+            const cap = known ? length : free;
+            let over = false;
             let out;
             try { out = await ctx.sink.begin(name); } catch (e) { try { await res.body?.cancel(); } catch { /* done */ } no(`cannot write here: ${e.code ?? e.message}`); }
             const hash = createHash('sha256');
@@ -228,18 +232,20 @@ export function webdav({ fetch: fetchImpl = globalThis.fetch } = {}) {
                                 const { done, value } = await reader.read();
                                 if (done) break;
                                 const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+                                if (out.size() + buf.length > cap) { over = true; try { await reader.cancel(); } catch { /* gone */ } break; }
                                 hash.update(buf);
                                 await out.write(buf);
                             }
                         } catch (e) { if (e?.code === 'ENOSPC' || e?.code === 'EDQUOT') throw e; broke = e; try { await reader.cancel(); } catch { /* gone */ } }
                     }
                     const got = out.size();
+                    if (over) { if (known) no('the server sent more than it said'); room(got + 1, free); }
                     if (!broke && (!known || got === length)) break;
-                    if (!broke && got > length) no('the server sent more than it said');
                     /* Cut short (a dropped connection, a proxy): ask the rest, from where it stopped. */
                     if (++cuts > 3) no(`the download was cut after ${got} bytes and could not be resumed`);
-                    const next = await get(got).catch((e) => { throw e instanceof Refused ? e : new Refused(`the download was cut after ${got} bytes: ${e?.message ?? e}`); });
-                    if (next.status !== 206 || !new RegExp(`^bytes ${got}-`).test(next.headers.get('content-range') ?? '')) { try { await next.body?.cancel(); } catch { /* done */ } no(`the download was cut after ${got} bytes and the server cannot resume it`); }
+                    if (!validator) no(`the download was cut after ${got} bytes and the server gives nothing to tell the file is unchanged: not resumed`);
+                    const next = await get(got, validator).catch((e) => { throw e instanceof Refused ? e : new Refused(`the download was cut after ${got} bytes: ${e?.message ?? e}`); });
+                    if (next.status !== 206 || !new RegExp(`^bytes ${got}-`).test(next.headers.get('content-range') ?? '')) { try { await next.body?.cancel(); } catch { /* done */ } no(`the download was cut after ${got} bytes and the server cannot resume it (or the file changed)`); }
                     current = next;
                 }
                 const final = await out.commit();

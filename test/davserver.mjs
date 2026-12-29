@@ -3,7 +3,7 @@
  * A file is bytes, or a generated one of any size (`{ size }`): never held whole, so a 600 MB file costs no memory here.
  * Nothing here names a real server: the host is localhost. */
 import { createServer } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { posix } from 'node:path';
 
 const BLOCK = 1 << 20;
@@ -32,11 +32,13 @@ export function generatedHash(size) {
 const sizeOf = (f) => (f.buf ? f.buf.length : f.size);
 const sliceOf = (f, a, b) => (f.buf ? f.buf.subarray(a, b) : generated(a, b));
 
-export async function davServer({ user = 'alice', password = 'app-password-token-long-enough-to-mask', files = {}, ranges = true, chunked = false, cutAfter = null, cutTimes = 1 } = {}) {
+export async function davServer({ user = 'alice', password = 'app-password-token-long-enough-to-mask', files = {}, ranges = true, chunked = false, cutAfter = null, cutTimes = 1, announce = null, changeAfterCut = false, etags = true } = {}) {
     const nodes = new Map([['/', { dir: true }]]);
     const put = (path, f) => { nodes.set(path, f); let d = posix.dirname(path); while (d !== '/' && !nodes.has(d)) { nodes.set(d, { dir: true }); d = posix.dirname(d); } };
     for (const [p, f] of Object.entries(files)) put(p, f.dir ? { dir: true } : f);
     const seen = { gets: [], cuts: 0 };
+    /* a file's validator, as a real server gives (an ETag); `changeAfterCut`: the file is another one once the first cut has happened */
+    const tagOf = (n) => `"v${n.v ?? 1}-${sizeOf(n)}"`;
     let cuts = cutTimes;
     const prop = (abs, n) => `<d:response><d:href>/dav${abs.split('/').map(encodeURIComponent).join('/')}${n.dir && abs !== '/' ? '/' : ''}</d:href><d:propstat><d:prop><d:resourcetype>${n.dir ? '<d:collection/>' : ''}</d:resourcetype>${n.dir ? '' : `<d:getcontentlength>${sizeOf(n)}</d:getcontentlength><d:getcontenttype>${n.type ?? 'application/octet-stream'}</d:getcontenttype>`}<d:getlastmodified>Mon, 28 Dec 2026 10:00:00 GMT</d:getlastmodified></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
     const server = createServer((req, res) => {
@@ -55,16 +57,18 @@ export async function davServer({ user = 'alice', password = 'app-password-token
             return;
         }
         if (req.method === 'GET') {
-            seen.gets.push({ abs, range: req.headers.range ?? null, encoding: req.headers['accept-encoding'] ?? null });
+            seen.gets.push({ abs, range: req.headers.range ?? null, encoding: req.headers['accept-encoding'] ?? null, ifRange: req.headers['if-range'] ?? null });
             if (!node) { res.writeHead(404); res.end(); return; }
             if (node.dir) { res.writeHead(405); res.end(); return; }
             const total = sizeOf(node);
             let start = 0; let status = 200;
             const m = /^bytes=(\d+)-$/.exec(req.headers.range ?? '');
-            if (m && ranges) { start = Number(m[1]); status = 206; }
+            const ifRange = req.headers['if-range'];
+            if (m && ranges && (!ifRange || ifRange === tagOf(node))) { start = Number(m[1]); status = 206; }
             const head = { 'content-type': node.type ?? 'application/octet-stream' };
+            if (etags) head.etag = tagOf(node);
             if (status === 206) { head['content-range'] = `bytes ${start}-${total - 1}/${total}`; head['content-length'] = String(total - start); }
-            else if (!chunked) head['content-length'] = String(total);
+            else if (!chunked) head['content-length'] = String(announce ?? total);
             res.writeHead(status, head);
             let pos = start;
             const stopAt = cutAfter !== null && cuts > 0 && start === 0 ? cutAfter : total;
@@ -75,7 +79,7 @@ export async function davServer({ user = 'alice', password = 'app-password-token
                     pos = end;
                     if (!ok) { res.once('drain', pump); return; }
                 }
-                if (stopAt < total) { cuts--; seen.cuts++; res.destroy(); return; }
+                if (stopAt < total) { cuts--; seen.cuts++; if (changeAfterCut && node.buf) { node.buf = randomBytes(node.buf.length); node.v = (node.v ?? 1) + 1; } res.destroy(); return; }
                 res.end();
             };
             pump();

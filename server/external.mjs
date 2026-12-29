@@ -11,8 +11,8 @@
  * again by the keeper against its own catalog and rights, so a list the agent rewrote opens nothing.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync, renameSync, copyFileSync, rmSync, constants } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, writeFileSync, renameSync, copyFileSync, linkSync, rmSync, constants } from 'node:fs';
+import { join, extname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { oneLine } from './verbs.mjs';
 import { classOf, toolDecide, readGuess } from './rights.mjs';
@@ -226,15 +226,27 @@ export function resultText(title, tool, result, { max = RESULT_MAX } = {}) {
 
 /* A FILE DOWNLOADED (files.download): the keeper wrote it into this folder's files/ and says `[[saved NAME]]`. The
    agent's side says where it is on ITS disk. A name is a plain name: with a slash it is no marker. */
-const SAVED = /\[\[saved ([^/\\\]\0]{1,200})\]\]/g;
-export const savedHere = (folder, text) => String(text ?? '').replace(SAVED, (_, name) => `Saved: ${join(folder, 'files', name)}`);
-/* --out DIR: the file moved from files/ to DIR (a rename; across disks, a copy then removal). -> the new path. */
+/* The marker is the LAST thing the text says (the path shown before it may hold one: a remote file can be named so): only
+   one at the very end counts, and its name may hold anything but a slash, a backslash, a line break or a null. */
+const SAVED = /\n?\[\[saved ([^/\\\0\n]{1,200})\]\]\s*$/;
+export const savedHere = (folder, text) => String(text ?? '').replace(SAVED, (_, name) => `\nSaved: ${join(folder, 'files', name)}`).replace(/^\n(?=Saved: )/, '');
+/* The text without its marker (what is said besides the path). */
+export const withoutMarker = (text) => String(text ?? '').replace(SAVED, '');
+/* --out DIR: the file moved from files/ to DIR, NEVER over a file already there: a taken name gives "name (2).ext". A
+   rename is a hard link then the removal of the first; across disks, a copy that cannot overwrite. -> the new path. */
 export function moveSaved(folder, text, out) {
-    const m = new RegExp(SAVED.source).exec(String(text ?? ''));
+    const m = SAVED.exec(String(text ?? ''));
     if (!m) return null;
     const from = join(folder, 'files', m[1]);
     mkdirSync(out, { recursive: true });
-    const to = join(out, m[1]);
-    try { renameSync(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; copyFileSync(from, to, constants.COPYFILE_EXCL); rmSync(from, { force: true }); }
-    return to;
+    const ext = extname(m[1]); const stem = m[1].slice(0, m[1].length - ext.length);
+    for (let i = 1; i < 1000; i++) {
+        const to = join(out, i === 1 ? m[1] : `${stem} (${i})${ext}`);
+        try { linkSync(from, to); rmSync(from, { force: true }); return to; } catch (e) {
+            if (e.code === 'EEXIST') continue;
+            if (e.code !== 'EXDEV' && e.code !== 'EPERM' && e.code !== 'ENOTSUP') throw e;
+        }
+        try { copyFileSync(from, to, constants.COPYFILE_EXCL); rmSync(from, { force: true }); return to; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    }
+    throw new Error('too many files with that name');
 }
