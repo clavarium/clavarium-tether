@@ -41,7 +41,7 @@ const words = (command) => String(command ?? '').trim().split(/\s+/).filter(Bool
  * folder, "~"), or "/a/b". ".." is resolved; one that climbs above its start
  * gives null, and null is never covered. */
 export function normalPath(given) {
-    const s = String(given ?? '').trim().replace(/\\/g, '/');
+    const s = String(given ?? '').replace(/\\/g, '/');
     if (!s) return null;
     const absolute = s.startsWith('/');
     const body = s === '~' ? '' : s.startsWith('~/') ? s.slice(2) : s;
@@ -73,8 +73,9 @@ export function siteMatches(host, value) {
 export function cleanRule(rule) {
     const kind = String(rule?.kind ?? '');
     if (!RULE_KINDS.includes(kind)) return { refused: `a rule is one of: ${RULE_KINDS.join(', ')}` };
-    let value = oneLine(rule?.value, RULE_MAX);
-    if (!value) return { refused: 'a rule needs a value' };
+    /* a path rule is a name of a file: kept character for character, like the paths it is compared with */
+    let value = rule?.kind === 'path' ? String(rule?.value ?? '').slice(0, RULE_MAX) : oneLine(rule?.value, RULE_MAX);
+    if (!value.trim()) return { refused: 'a rule needs a value' };
     if (kind === 'command') { if (CONTROL.test(value)) return { refused: 'a command rule holds no shell control' }; value = words(value).join(' '); }
     if (kind === 'path') { value = normalPath(value); if (value === null) return { refused: 'that path climbs above its folder' }; }
     if (kind === 'site') {
