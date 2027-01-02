@@ -301,7 +301,7 @@ export default defineBackground(() => {
                     if (!p) { reply({ ok: false }); break; }
                     const r = P.setTab(p.id, msg.id, msg.on); await save(); await pushTabs(p); reply(r); break;
                 }
-                /* « Tout donner » of one block: many tabs at once, one save, one push; a tab held by another is left alone. */
+                /* "Tout donner" of one block: many tabs at once, one save, one push; a tab held by another is left alone. */
                 case 'setTabs': {
                     if (!p) { reply({ ok: false }); break; }
                     for (const id of msg.ids ?? []) P.setTab(p.id, id, msg.on);
@@ -318,7 +318,7 @@ export default defineBackground(() => {
                     refusedAt = 0;
                     await save(); startLink(q); reply({ ok: true, pid: q.id }); break;
                 }
-                /* « Retirer l'association » of one block: that pairing, its token and its grants forgotten, its link closed. The others stay. */
+                /* "Retirer l'association" of one block: that pairing, its token and its grants forgotten, its link closed. The others stay. */
                 case 'unpair': if (!p) { reply({ ok: false }); break; } await drop(p.id); reply({ ok: true }); break;
                 default: reply({ ok: false }); break;
             }

@@ -219,9 +219,12 @@ export function check(verb, a = {}) {
        the limit, it shortens and asks again (the "why" is what a person reads before deciding). */
     const tooLong = (k, n, max) => no(`${k} is ${n} characters; ${max} at most -- nothing was done: shorten it and ask again`);
     const why = oneLine(a.why, Infinity); if (why.length > WHY_MAX) tooLong('why', why.length, WHY_MAX); if (why) out.why = why;
-    const str = (k, max, keep = false) => {
+    /* keep: the text whole (a body). exact: a name of a file, kept character for character (no space folded or trimmed,
+       a tab stays a tab), refused if it holds a control character other than the tab. */
+    const str = (k, max, keep = false, exact = false) => {
         if (a[k] === undefined || a[k] === null) return;
-        const s = keep ? String(a[k]) : oneLine(a[k], Infinity);
+        if (exact && /[\u0000-\u0008\u000A-\u001F\u007F]/.test(String(a[k]))) no(`${k} holds a control character: a file name has none`);
+        const s = keep || exact ? String(a[k]) : oneLine(a[k], Infinity);
         if (s.length > max) tooLong(k, s.length, max);
         out[k] = s;
     };
@@ -248,11 +251,11 @@ export function check(verb, a = {}) {
             str('command', COMMAND_MAX);
             if (a.timeout !== undefined) { const t = Number(a.timeout); if (!(t > 0)) no('timeout is a number of seconds'); out.timeout = Math.min(600, t); }
             break;
-        case 'files.list': str('path', PATH_MAX); if (!out.path) out.path = '.'; break;
-        case 'files.read': case 'files.download': case 'files.delete': str('path', PATH_MAX); break;
-        case 'files.search': str('path', PATH_MAX); if (!out.path) out.path = '.'; str('text', 200); break;
-        case 'files.write': str('path', PATH_MAX); str('text', TEXT_MAX, true); break;
-        case 'files.move': str('from', PATH_MAX); str('to', PATH_MAX); break;
+        case 'files.list': str('path', PATH_MAX, false, true); if (!out.path) out.path = '.'; break;
+        case 'files.read': case 'files.download': case 'files.delete': str('path', PATH_MAX, false, true); break;
+        case 'files.search': str('path', PATH_MAX, false, true); if (!out.path) out.path = '.'; str('text', 200, false, true); break;
+        case 'files.write': str('path', PATH_MAX, false, true); str('text', TEXT_MAX, true); break;
+        case 'files.move': str('from', PATH_MAX, false, true); str('to', PATH_MAX, false, true); break;
         case 'device.flash': {
             str('firmware', PATH_MAX); str('name', 60); str('room', 40);
             if (a.image !== undefined && a.image !== null) { const b64 = String(a.image).replace(/\s+/g, ''); if (b64.length > IMAGE_B64_MAX) tooLong('image', b64.length, IMAGE_B64_MAX); out.image = b64; }

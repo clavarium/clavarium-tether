@@ -62,7 +62,8 @@ export function cleanLines(lines, targetOf, agent) {
             if (reads(x)) no(`${at}: ${x} only reads: it needs no autonomy`);
             if (NEVER.includes(x)) no(`${at}: ${x} is asked each time`);
         }
-        let scope = oneLine(l.scope, 300);
+        const rawScope = String(l.scope ?? '').slice(0, 300);
+        let scope = oneLine(rawScope, 300);
         if (scope) {
             const loose = actions.filter((x) => t.kind === 'mcp' || !scopeKind(x));
             if (loose.length) no(`${at}: ${loose.join(', ')} take no scope: put them on a line of their own`);
@@ -70,7 +71,7 @@ export function cleanLines(lines, targetOf, agent) {
             if (kinds.size > 1) no(`${at}: one kind of scope a line (a path, a command, a site, a folder or addresses)`);
             const kind = [...kinds][0];
             if (['path', 'command', 'site'].includes(kind)) {
-                const r = cleanRule({ kind, value: scope });
+                const r = cleanRule({ kind, value: kind === 'path' ? rawScope : scope });
                 if (r.refused) no(`${at}: ${r.refused}`);
                 scope = r.value;
             }

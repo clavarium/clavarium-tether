@@ -41,7 +41,7 @@ const words = (command) => String(command ?? '').trim().split(/\s+/).filter(Bool
  * folder, "~"), or "/a/b". ".." is resolved; one that climbs above its start
  * gives null, and null is never covered. */
 export function normalPath(given) {
-    const s = String(given ?? '').trim().replace(/\\/g, '/');
+    const s = String(given ?? '').replace(/\\/g, '/');
     if (!s) return null;
     const absolute = s.startsWith('/');
     const body = s === '~' ? '' : s.startsWith('~/') ? s.slice(2) : s;
@@ -73,8 +73,9 @@ export function siteMatches(host, value) {
 export function cleanRule(rule) {
     const kind = String(rule?.kind ?? '');
     if (!RULE_KINDS.includes(kind)) return { refused: `a rule is one of: ${RULE_KINDS.join(', ')}` };
-    let value = oneLine(rule?.value, RULE_MAX);
-    if (!value) return { refused: 'a rule needs a value' };
+    /* a path rule is a name of a file: kept character for character, like the paths it is compared with */
+    let value = rule?.kind === 'path' ? String(rule?.value ?? '').slice(0, RULE_MAX) : oneLine(rule?.value, RULE_MAX);
+    if (!value.trim()) return { refused: 'a rule needs a value' };
     if (kind === 'command') { if (CONTROL.test(value)) return { refused: 'a command rule holds no shell control' }; value = words(value).join(' '); }
     if (kind === 'path') { value = normalPath(value); if (value === null) return { refused: 'that path climbs above its folder' }; }
     if (kind === 'site') {
@@ -230,7 +231,7 @@ export const ACT_WORDS = Object.freeze(['send', 'post', 'write', 'create', 'upda
     'cancel', 'exec', 'execute', 'merge', 'push', 'share', 'pin', 'unpin', 'star', 'assign', 'forward', 'draft', 'save', 'clear',
     'reset', 'purge', 'drop', 'insert', 'modify', 'change', 'revoke', 'grant', 'transfer', 'pay', 'buy', 'trigger', 'deploy', 'install',
     'kill', 'restore', 'import', 'export', 'sync', 'notify', 'invoke', 'enable', 'disable', 'ban']);
-/* In a name only (short, precise), words a description uses for other things too (« in order », « a set of »). */
+/* In a name only (short, precise), words a description uses for other things too ("in order", "a set of"). */
 const NAME_ACTS = ['set', 'run', 'start', 'stop', 'call', 'close', 'open', 'lock', 'unlock', 'block', 'apply', 'message', 'order', 'book'];
 /* A word or one of its plain forms (sends, deleted, posting, updates). */
 const acts = (w, list) => [w, w.replace(/s$/, ''), w.replace(/es$/, ''), w.replace(/ed$/, ''), w.replace(/d$/, ''), w.replace(/ing$/, ''), w.replace(/ing$/, 'e')].some((x) => x && list.includes(x));

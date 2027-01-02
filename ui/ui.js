@@ -111,7 +111,7 @@ export function mount(root, { call, words = {}, lang = 'en', agent = null } = {}
         const mcp = r.card?.kind === 'mcp';
         const always = alwaysLabel(r.rule, w);
         const busy = ui.busy.has(r.id);
-        /* A destructive line (commands.mjs): marked, said in plain words, accepted in two clicks; never « always ». */
+        /* A destructive line (commands.mjs): marked, said in plain words, accepted in two clicks; never "always". */
         const risky = !mcp && r.destructive ? (RISKS.includes(r.destructive) ? r.destructive : 'other') : '';
         const sure = ui.sure.has(r.id);
         const decide = (decision) => async () => {

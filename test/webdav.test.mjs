@@ -23,7 +23,7 @@ const enc = (abs) => abs.split('/').map(encodeURIComponent).join('/');
 const xmlResponse = (status, body) => new Response(body, { status, headers: { 'content-type': 'application/xml; charset=utf-8' } });
 
 /* An in-memory WebDAV server behind one `fetch(url, opts)`. */
-function server({ password = PASS, nodes: seed } = {}) {
+function server({ password = PASS, nodes: seed, collection = '<d:collection/>' } = {}) {
     const basePath = new URL(BASE).pathname.replace(/\/+$/, '');
     const nodes = new Map([['/', { dir: true }]]);
     for (const [p, v] of Object.entries(seed ?? {})) nodes.set(p, v.dir ? { dir: true } : { dir: false, content: v });
@@ -37,7 +37,7 @@ function server({ password = PASS, nodes: seed } = {}) {
     const kidsOf = (dir) => [...nodes.keys()].filter((k) => k !== dir && posix.dirname(k) === dir);
     const propEntry = (abs, node) => {
         const href = basePath + enc(abs) + (node.dir ? '/' : '');
-        return `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:resourcetype>${node.dir ? '<d:collection/>' : ''}</d:resourcetype>`
+        return `<d:response><d:href>${href}</d:href><d:propstat><d:prop><d:resourcetype>${node.dir ? collection : ''}</d:resourcetype>`
             + `${node.dir ? '' : `<d:getcontentlength>${Buffer.byteLength(node.content ?? '')}</d:getcontentlength>`}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
     };
     const calls = [];
@@ -92,6 +92,17 @@ test('webdav: write, read, list, search, move, delete, and the root is not left'
     await c.run('files.delete', t, { path: 'done.txt' }, ctx);
     assert.equal(s.nodes.has('/work/done.txt'), false);
     await assert.rejects(c.run('files.delete', t, { path: '.' }, ctx), /folder itself/);
+});
+
+test('webdav: a folder is a folder however the server writes <collection> (a namespace declared on it, a default namespace)', async () => {
+    for (const collection of ['<D:collection xmlns:D="DAV:"/>', '<collection xmlns="DAV:"/>', '<ns0:collection xmlns:ns0="DAV:"></ns0:collection>', '<d:collection />']) {
+        const s = server({ collection, nodes: { '/work': { dir: true }, '/work/sub': { dir: true }, '/work/a.txt': 'A' } });
+        const c = webdav({ fetch: s.fetchImpl });
+        const listed = await c.run('files.list', target(), { path: '.' }, ctxOf());
+        assert.match(listed.text, /sub\//, `${collection}: the subfolder is a folder`);
+        assert.match(listed.text, /a\.txt/);
+        assert.match((await c.run('files.list', target(), { path: 'sub' }, ctxOf())).text, /./, `${collection}: a folder is listed, not "a file, not a folder"`);
+    }
 });
 
 test('webdav: a move onto something already there is refused (Overwrite: F)', async () => {

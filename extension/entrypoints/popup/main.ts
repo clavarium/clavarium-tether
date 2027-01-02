@@ -1,9 +1,9 @@
 /* THE POPUP: the person's control. Not paired: one field for the line Clavarium
  * gives. Paired: one block per Clavarium (0.1.64), each with one switch per tab
- * (given or not), its « Tout donner », the "also the windows it opens" option under
- * a tab it holds, and its « Retirer l'association » (a second click confirms). A tab
- * another Clavarium holds says « donné à <host> », its switch disabled. Below the
- * blocks, « Ajouter un Clavarium » opens the field again. With one pairing there is
+ * (given or not), its "Tout donner", the "also the windows it opens" option under
+ * a tab it holds, and its "Retirer l'association" (a second click confirms). A tab
+ * another Clavarium holds says "donne a <host>", its switch disabled. Below the
+ * blocks, "Ajouter un Clavarium" opens the field again. With one pairing there is
  * no block heading: the host stays in the top line, as before. What it lists is decided in
  * lib/popup.js; it only reads and changes grants in the background and holds no
  * connection and no token. Its words come from _locales (French or English).
@@ -16,7 +16,7 @@ const ask = (op: string, extra: object = {}) => browser.runtime.sendMessage({ op
 const say = (key: string, subs?: string[]) => browser.i18n.getMessage(key as any, subs) || key;
 const SELF = browser.runtime.getURL('/' as any);
 
-let confirming: string | null = null;     // the pairing whose « Retirer » waits for its second click
+let confirming: string | null = null;     // the pairing whose "Retirer" waits for its second click
 let confirmTimer: ReturnType<typeof setTimeout> | undefined;
 let adding = false;
 
@@ -42,7 +42,7 @@ function line(cls: string, text: string, title = '') {
 const dotOf = (status: string) => ['ready', 'connected'].includes(status) ? 'on' : ['connecting', 'pairing'].includes(status) ? 'wait' : '';
 const wordOf = (dot: string) => say(dot === 'on' ? 'statusReady' : dot === 'wait' ? 'statusConnecting' : 'statusDown');
 
-/* One Clavarium's block: its tabs, its « Tout donner », its count and its « Retirer l'association ». */
+/* One Clavarium's block: its tabs, its "Tout donner", its count and its "Retirer l'association". */
 function block(p: any, tabs: any[], hosts: Record<string, string>, heading: boolean) {
     const el = document.createElement('div');
     el.className = 'block';
@@ -58,7 +58,7 @@ function block(p: any, tabs: any[], hosts: Record<string, string>, heading: bool
     const ask1 = (op: string, extra: object) => ask(op, { pid: p.id, ...extra });
     if (!list.length) el.append(Object.assign(document.createElement('div'), { className: 'empty', textContent: say('noTabs') }));
     else {
-        /* The list's own header, not a row: « Onglets » on the left, « Tout donner » and the master switch on the right
+        /* The list's own header, not a row: "Onglets" on the left, "Tout donner" and the master switch on the right
            (on only when every tab not held elsewhere is given to this one), the warning under it. */
         const free = list.some((r: any) => !r.heldBy);
         const h = document.createElement('div');
@@ -76,7 +76,7 @@ function block(p: any, tabs: any[], hosts: Record<string, string>, heading: bool
     for (const r of list) {
         const row = document.createElement('div');
         row.className = r.heldBy ? 'tab held' : 'tab';
-        /* The title is cut, never its « (2) »: that is what tells two same-titled tabs apart. */
+        /* The title is cut, never its "(2)": that is what tells two same-titled tabs apart. */
         const name = document.createElement('span');
         name.className = 'name'; name.title = r.url;
         name.append(line('t', r.base), ...(r.num ? [line('n', r.num.trim())] : []));
@@ -103,7 +103,7 @@ function block(p: any, tabs: any[], hosts: Record<string, string>, heading: bool
     const sure = confirming === p.id;
     un.textContent = say(sure ? 'unpairConfirm' : 'unpair');
     un.className = sure ? 'sure' : '';
-    /* « Retirer l'association »: a first click asks « Retirer ? » here; the second one removes this Clavarium only. */
+    /* "Retirer l'association": a first click asks "Retirer ?" here; the second one removes this Clavarium only. */
     un.onclick = async () => {
         clearTimeout(confirmTimer);
         if (!sure) { confirming = p.id; confirmTimer = setTimeout(() => { confirming = null; render(); }, 4000); render(); return; }

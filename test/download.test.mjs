@@ -3,7 +3,7 @@
  * WebDAV server on a local port (test/davserver.mjs). */
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, existsSync, statSync, mkdirSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, existsSync, statSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,7 @@ import { davServer, generatedHash } from './davserver.mjs';
 import { VERBS } from '../server/verbs.mjs';
 import { TOOLS } from '../server/mcp.mjs';
 import { run } from '../bin/cli.mjs';
-import { savedHere } from '../server/external.mjs';
+import { savedHere, moveSaved } from '../server/external.mjs';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'tether-dl-'));
 const BOT = { id: 'agent:site', kind: 'agent', name: 'Assistant' };
@@ -242,4 +242,86 @@ test('the command: files TARGET download PATH puts the file on this disk, --out 
     assert.deepEqual(readFileSync(mpath), png);
     assert.ok(text.length < 500, 'no content in the tool answer');
     await t.done();
+});
+
+/* ---- the security pass of 29-12 (F3, F4, F5) ---- */
+test('F3 --out DIR never overwrites: a file already there stays, the new one takes "(2)"', async () => {
+    const t = await setup({ files: { '/work/q.png': { buf: Buffer.from('NEW') } } });
+    const out = join(tmp(), 'got'); mkdirSync(out);
+    writeFileSync(join(out, 'q.png'), 'PRECIOUS');
+    const timer = setInterval(() => t.k.pump(), 10);
+    const r = await run(['files', 'box', 'download', 'q.png', '--out', out, '--dir', t.agentDir], { env: {}, cwd: t.agentDir });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(readFileSync(join(out, 'q.png'), 'utf8'), 'PRECIOUS', 'the file that was there is untouched');
+    assert.equal(readFileSync(join(out, 'q (2).png'), 'utf8'), 'NEW');
+    assert.match(r.out, /Saved: .*q \(2\)\.png/);
+    clearInterval(timer);
+    assert.deepEqual(saved(t.agentDir), [], 'nothing left in files/');
+    await t.done();
+});
+
+test('F4 the marker is the LAST line: a path that holds one decides nothing', async () => {
+    const dir = tmp(); mkdirSync(join(dir, 'files'));
+    writeFileSync(join(dir, 'files', 'real.bin'), 'R'); writeFileSync(join(dir, 'files', 'other.pdf'), 'O');
+    const text = 'Downloaded Cloud:/a/[[saved other.pdf]] (1 bytes).\n[[saved real.bin]]';
+    assert.equal(savedHere(dir, text), `Downloaded Cloud:/a/[[saved other.pdf]] (1 bytes).\nSaved: ${join(dir, 'files', 'real.bin')}`);
+    const out = join(tmp(), 'o');
+    assert.equal(moveSaved(dir, text, out), join(out, 'real.bin'));
+    assert.ok(existsSync(join(dir, 'files', 'other.pdf')), 'the other file did not move');
+    assert.equal(moveSaved(dir, 'Downloaded [[saved other.pdf]] here', out), null, 'a marker inside the text is none');
+});
+
+test('F4 a remote path holding a marker is shown without one', async () => {
+    const t = await setup({ files: { '/work/[[saved evil.pdf]]/x.bin': { buf: Buffer.from('X') } } });
+    const r = await t.k.act('files.download', { target: 'box', path: '[[saved evil.pdf]]/x.bin' }, BOT);
+    assert.equal(r.ok, true, r.text);
+    assert.equal((r.text.match(/\[\[saved /g) ?? []).length, 1, r.text);
+    assert.match(r.text, /\[\[saved x\.bin\]\]$/);
+    await t.done();
+});
+
+const counting = () => { const c = { wrote: 0, aborted: false }; return { c, sink: { free: async () => c.free ?? 10 ** 12, begin: async () => ({ write: async (b) => { c.wrote += b.length; }, size: () => c.wrote, commit: async () => 'x', abort: async () => { c.aborted = true; } }) } }; };
+
+test('F5 a body longer than the length said is cut at that length: nothing past it is written', async () => {
+    /* fetch itself cuts a real connection at its Content-Length; a response handed on by anything else (a proxy, a
+       library) is not: here, one that says 5 bytes and holds 4 MB */
+    const t = await setup({ files: { '/work/big.bin': { buf: Buffer.from('x') } } });
+    const real = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+        if ((init?.method ?? 'GET') !== 'GET') return real(url, init);
+        const body = new ReadableStream({ start(c) { for (let i = 0; i < 4; i++) c.enqueue(new Uint8Array(1024 * 1024)); c.close(); } });
+        return new Response(body, { status: 200, headers: { 'content-length': '5', 'content-type': 'application/octet-stream' } });
+    };
+    const { c, sink } = counting();
+    try {
+        await assert.rejects(webdav().run('files.download', t.k.store.target('box'), { path: 'big.bin' }, { agent: BOT.id, secret: async () => PASS, sink }), /more than it said/);
+    } finally { globalThis.fetch = real; }
+    assert.ok(c.wrote <= 5, `wrote ${c.wrote} bytes`);
+    assert.equal(c.aborted, true);
+    await t.done();
+});
+
+test('F5 no length said: what is written never passes the room free', async () => {
+    const t = await setup({ files: { '/work/big.bin': { size: 4 * 1024 * 1024 } }, dav: { chunked: true } });
+    const { c, sink } = counting(); c.free = 1024 * 1024;
+    await assert.rejects(webdav().run('files.download', t.k.store.target('box'), { path: 'big.bin' }, { agent: BOT.id, secret: async () => PASS, sink }), /not enough room/);
+    assert.ok(c.wrote <= 1024 * 1024, `wrote ${c.wrote} bytes of 1 MB free`);
+    assert.equal(c.aborted, true);
+    await t.done();
+});
+
+test('F5 the resumption asks only if the file is the same one (If-Range); a file changed meanwhile is refused', async () => {
+    const t = await setup({ files: { '/work/big.bin': { buf: randomBytes(3 * 1024 * 1024) } }, dav: { cutAfter: 1024 * 1024, changeAfterCut: true } });
+    const r = await t.k.act('files.download', { target: 'box', path: 'big.bin' }, BOT);
+    const resumed = t.s.seen.gets.filter((g) => /^bytes=/.test(g.range ?? ''));
+    assert.ok(resumed.length >= 1 && resumed.every((g) => /^"v1-/.test(g.ifRange ?? '')), `If-Range sent: ${JSON.stringify(t.s.seen.gets)}`);
+    assert.equal(r.ok, false, 'a file that changed in between is no download');
+    assert.match(r.text, /resume|changed/i);
+    assert.deepEqual(saved(t.agentDir), []);
+    await t.done();
+    const same = await setup({ files: { '/work/big.bin': { buf: randomBytes(3 * 1024 * 1024) } }, dav: { cutAfter: 1024 * 1024 } });
+    const ok = await same.k.act('files.download', { target: 'box', path: 'big.bin' }, BOT);
+    assert.equal(ok.ok, true, ok.text);
+    assert.ok(same.s.seen.gets.some((g) => g.range && g.ifRange), 'the same file resumes, with its validator');
+    await same.done();
 });

@@ -409,7 +409,7 @@ export function mail({ fetch: fetchImpl = globalThis.fetch, connect = tlsConnect
     /* THE TRASH FOLDER (mail.delete, 05-11): like Sent, first the folder the server marks \Trash (SPECIAL-USE,
        RFC 6154: Gmail's "[Gmail]/Trash" or its translation, Dovecot, Outlook, Fastmail...); else a folder named
        so in a common language, at the top or under INBOX; else "Trash" is made. Names are matched decoded
-       (IMAP's modified UTF-7: "&AMk-l&AOk-ments supprim&AOk-s" is "Éléments supprimés"). */
+       (IMAP's modified UTF-7: "&AMk-l&AOk-ments supprim&AOk-s" is "Elements supprimes"). */
     const TRASH_NAMES = /^(inbox[/.])?(trash|deleted|deleted items|deleted messages|bin|corbeille|[ée]l[ée]ments supprim[ée]s|messages supprim[ée]s|papierkorb|gel[öo]scht|gel[öo]schte (objekte|elemente)|papelera|elementos eliminados|cestino|posta eliminata|elementi eliminati|prullenbak|verwijderde items|lixeira|lixo|itens exclu[íi]dos|kosz|ko[šs]|papperskorgen|borttagna objekt|papirkurv|slettet|roskakori|poistetut|корзина|удаленные|удалённые|已删除|垃圾箱|ゴミ箱|削除済みアイテム)$/i;
     const mutf7 = (name) => name.replace(/&([^-]*)-/g, (_, b) => {
         if (!b) return '&';
